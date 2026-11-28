@@ -11,25 +11,150 @@ class OrdersRepositoryImpl implements OrdersRepository {
   final FirebaseFirestore? _firestore;
   final SharedPreferences _prefs;
   final Dio? _dio;
+  final FirebaseAuth? _auth;
 
-  static const String _keyOrders = 'ob_customer_orders_v3';
+  static const String _keyOrdersLegacy = 'ob_customer_orders_v3';
+  static const String _keyOrdersGuest = 'ob_customer_orders_guest';
+  static String _keyOrdersUser(String uid) => 'ob_customer_orders_user_$uid';
 
   OrdersRepositoryImpl({
     FirebaseFirestore? firestore,
     required SharedPreferences prefs,
     Dio? dio,
+    FirebaseAuth? auth,
   })  : _firestore = firestore,
         _prefs = prefs,
-        _dio = dio;
+        _dio = dio,
+        _auth = auth {
+    _migrateLegacyOrdersIfNeeded();
+  }
+
+  User? get _currentUser {
+    try {
+      return _auth?.currentUser ?? FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _resolveCurrentUid() {
+    final user = _currentUser;
+    if (user != null && !user.isAnonymous) {
+      return user.uid;
+    }
+    return null;
+  }
+
+  String _storageKeyForUid(String? uid) {
+    if (uid == null || uid.isEmpty || uid == 'guest_customer') {
+      return _keyOrdersGuest;
+    }
+    return _keyOrdersUser(uid);
+  }
+
+  void _migrateLegacyOrdersIfNeeded() {
+    final raw = _prefs.getString(_keyOrdersLegacy);
+    if (raw == null || raw.isEmpty) return;
+
+    try {
+      final decoded = jsonDecode(raw) as List;
+      final legacyOrders = decoded
+          .map((e) => CustomerOrder.fromJson(e as Map<String, dynamic>))
+          .where((o) =>
+              !o.id.startsWith('ORD-892104') &&
+              !o.id.startsWith('ORD-761298'))
+          .toList();
+
+      if (legacyOrders.isNotEmpty) {
+        final guestOrders = <CustomerOrder>[];
+        final userOrdersMap = <String, List<CustomerOrder>>{};
+
+        for (final o in legacyOrders) {
+          final cid = o.customerId;
+          if (cid == null || cid.isEmpty || cid == 'guest_customer') {
+            guestOrders.add(o);
+          } else {
+            userOrdersMap.putIfAbsent(cid, () => []).add(o);
+          }
+        }
+
+        if (_prefs.getString(_keyOrdersGuest) == null && guestOrders.isNotEmpty) {
+          final encoded = jsonEncode(guestOrders.map((o) => o.toJson()).toList());
+          _prefs.setString(_keyOrdersGuest, encoded);
+        }
+
+        for (final entry in userOrdersMap.entries) {
+          final uKey = _keyOrdersUser(entry.key);
+          if (_prefs.getString(uKey) == null && entry.value.isNotEmpty) {
+            final encoded = jsonEncode(entry.value.map((o) => o.toJson()).toList());
+            _prefs.setString(uKey, encoded);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[OrdersRepository] Migration error: $e');
+    } finally {
+      _prefs.remove(_keyOrdersLegacy);
+    }
+  }
+
+  List<CustomerOrder> _loadLocalOrders([String? uid]) {
+    _migrateLegacyOrdersIfNeeded();
+    final targetUid = uid ?? _resolveCurrentUid();
+    final key = _storageKeyForUid(targetUid);
+    final raw = _prefs.getString(key);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw) as List;
+      final orders = decoded
+          .map((e) => CustomerOrder.fromJson(e as Map<String, dynamic>))
+          .where((o) =>
+              !o.id.startsWith('ORD-892104') &&
+              !o.id.startsWith('ORD-761298'))
+          .toList();
+
+      if (targetUid == null) {
+        return orders
+            .where((o) =>
+                o.customerId == null ||
+                o.customerId!.isEmpty ||
+                o.customerId == 'guest_customer')
+            .toList();
+      } else {
+        return orders.where((o) => o.customerId == targetUid).toList();
+      }
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _saveLocalOrders(List<CustomerOrder> orders, [String? uid]) async {
+    final targetUid = uid ?? _resolveCurrentUid();
+    final key = _storageKeyForUid(targetUid);
+
+    final List<CustomerOrder> scopedOrders;
+    if (targetUid == null) {
+      scopedOrders = orders
+          .where((o) =>
+              o.customerId == null ||
+              o.customerId!.isEmpty ||
+              o.customerId == 'guest_customer')
+          .toList();
+    } else {
+      scopedOrders = orders.where((o) => o.customerId == targetUid).toList();
+    }
+
+    final encoded = jsonEncode(scopedOrders.map((o) => o.toJson()).toList());
+    await _prefs.setString(key, encoded);
+  }
 
   @override
   Future<List<CustomerOrder>> getOrders() async {
-    // 1. Load local persistent orders (purged of dummy seed orders)
-    final List<CustomerOrder> localOrders = _loadLocalOrders();
+    final currentUid = _resolveCurrentUid();
+    final List<CustomerOrder> localOrders = _loadLocalOrders(currentUid);
 
-    // 2. Fetch scoped orders from Firestore for the authenticated customer
-    final currentUser = FirebaseAuth.instance.currentUser;
-    if (_firestore != null && currentUser != null) {
+    final currentUser = _currentUser;
+    if (_firestore != null && currentUser != null && !currentUser.isAnonymous) {
       try {
         final snapshot = await _firestore
             .collection('orders')
@@ -50,13 +175,13 @@ class OrdersRepositoryImpl implements OrdersRepository {
             merged[order.id] = order;
           }
           for (final order in localOrders) {
-            if (!merged.containsKey(order.id)) {
+            if (order.customerId == currentUser.uid && !merged.containsKey(order.id)) {
               merged[order.id] = order;
             }
           }
           final result = merged.values.toList();
           result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-          await _saveLocalOrders(result);
+          await _saveLocalOrders(result, currentUid);
           return result;
         }
       } catch (e) {
@@ -70,56 +195,65 @@ class OrdersRepositoryImpl implements OrdersRepository {
 
   @override
   Future<CustomerOrder> placeOrder(CustomerOrder rawOrder) async {
-    // Attach authenticated customer identity
-    final currentUser = FirebaseAuth.instance.currentUser;
+    final currentUid = _resolveCurrentUid();
+    final currentUser = _currentUser;
+    final isRegistered = currentUid != null && currentUser != null && !currentUser.isAnonymous;
+
     final order = rawOrder.copyWith(
-      customerId: currentUser?.uid,
-      customerName: currentUser?.displayName ?? rawOrder.customerName,
-      customerPhone: currentUser?.phoneNumber ?? rawOrder.customerPhone,
+      customerId: isRegistered ? currentUser.uid : null,
+      customerName: isRegistered
+          ? (currentUser.displayName ?? rawOrder.customerName)
+          : rawOrder.customerName,
+      customerPhone: isRegistered
+          ? (currentUser.phoneNumber ?? rawOrder.customerPhone)
+          : rawOrder.customerPhone,
     );
 
-    // Save locally for instant zero-latency UX in customer app
-    final list = _loadLocalOrders();
+    final list = _loadLocalOrders(currentUid);
     list.removeWhere((o) => o.id == order.id);
     list.insert(0, order);
-    await _saveLocalOrders(list);
+    await _saveLocalOrders(list, currentUid);
 
-    // Note: The authoritative Firestore order document is created exclusively by the
-    // BhojanOS backend via /api/marketplace/checkout/place to guarantee atomic inventory,
-    // server-verified pricing, and proper POS listener triggering without client tampering.
     return order;
   }
 
   @override
   Future<OrderPlaceResult> placeOrderWithResult(CustomerOrder rawOrder) async {
     final order = await placeOrder(rawOrder);
-    // placeOrder already awaited _saveLocalOrders; re-verify so the caller can
-    // observe persistence failure instead of assuming it from a BLoC dispatch.
-    final persisted = _loadLocalOrders().any((o) => o.id == order.id);
+    final currentUid = _resolveCurrentUid();
+    final persisted = _loadLocalOrders(currentUid).any((o) => o.id == order.id);
     return OrderPlaceResult(order, persisted: persisted);
   }
 
   @override
   Stream<CustomerOrder?> watchOrder(String orderId) {
     if (_firestore != null) {
+      final currentUid = _resolveCurrentUid();
+      final localOrders = _loadLocalOrders(currentUid);
+      final cleanRef = orderId.replaceAll('#', '').trim();
+      final localMatch = localOrders
+          .where((o) => o.id == orderId || o.orderNumber == cleanRef)
+          .firstOrNull;
+      final docId = localMatch?.id ?? orderId;
+
       return _firestore
           .collection('orders')
-          .doc(orderId)
+          .doc(docId)
           .snapshots()
           .asyncMap((snapshot) async {
         if (snapshot.exists && snapshot.data() != null) {
           final data = snapshot.data()!;
           data['id'] = snapshot.id;
           final order = CustomerOrder.fromJson(data);
-          // Keep local persistent storage updated with the authoritative server status
-          final list = _loadLocalOrders();
+          final targetPartitionUid = order.customerId ?? currentUid;
+          final list = _loadLocalOrders(targetPartitionUid);
           final idx = list.indexWhere((o) => o.id == order.id);
           if (idx != -1) {
             list[idx] = order;
           } else {
             list.insert(0, order);
           }
-          await _saveLocalOrders(list);
+          await _saveLocalOrders(list, targetPartitionUid);
           return order;
         }
         return await getOrderById(orderId);
@@ -133,11 +267,22 @@ class OrdersRepositoryImpl implements OrdersRepository {
 
   @override
   Future<void> updateOrderRating(String orderId, int rating) async {
-    final list = _loadLocalOrders();
-    final idx = list.indexWhere((o) => o.id == orderId);
+    final currentUid = _resolveCurrentUid();
+    var list = _loadLocalOrders(currentUid);
+    var targetUid = currentUid;
+    var idx = list.indexWhere((o) => o.id == orderId);
+    if (idx == -1 && currentUid != null) {
+      final guestList = _loadLocalOrders(null);
+      final gIdx = guestList.indexWhere((o) => o.id == orderId);
+      if (gIdx != -1) {
+        list = guestList;
+        targetUid = null;
+        idx = gIdx;
+      }
+    }
     if (idx != -1) {
       list[idx] = list[idx].copyWith(rating: rating);
-      await _saveLocalOrders(list);
+      await _saveLocalOrders(list, targetUid);
     }
 
     if (_firestore != null) {
@@ -163,25 +308,27 @@ class OrdersRepositoryImpl implements OrdersRepository {
 
   @override
   Future<CustomerOrder?> getOrderById(String orderId) async {
+    final currentUid = _resolveCurrentUid();
+    final localOrders = _loadLocalOrders(currentUid);
+    var existing = localOrders.where((o) => o.id == orderId).firstOrNull;
+    if (existing == null && currentUid != null) {
+      final guestOrders = _loadLocalOrders(null);
+      existing = guestOrders.where((o) => o.id == orderId).firstOrNull;
+    }
+
     // 1. Try fetching live tracking from backend first
     if (_dio != null) {
       try {
-        // Authenticated users get Bearer token for /tracking; guests use
-        // /guest-tracking with the "Authorization: Guest <jwt>" scheme.
-        final currentUser = FirebaseAuth.instance.currentUser;
-        final isGuest = orderId.isEmpty == false && currentUser == null;
+        final currentUser = _currentUser;
+        final isGuest = currentUser == null || currentUser.isAnonymous;
         final String endpoint = isGuest
             ? '/api/marketplace/orders/$orderId/guest-tracking'
             : '/api/marketplace/orders/$orderId/tracking';
+
         final Map<String, String>? authOptions;
+        String? phone = existing?.customerPhone;
         if (isGuest) {
-          // The backend requires the guest-tracking JWT in the Authorization
-          // header. Without it the endpoint 401s and tracking silently falls
-          // back to stale local state.
-          final local = _loadLocalOrders()
-              .where((o) => o.id == orderId)
-              .toList();
-          final token = local.isNotEmpty ? local.first.guestTrackingToken : null;
+          final token = existing?.guestTrackingToken;
           authOptions = (token != null && token.isNotEmpty)
               ? {'Authorization': 'Guest $token'}
               : null;
@@ -190,25 +337,29 @@ class OrdersRepositoryImpl implements OrdersRepository {
               ? {'Authorization': 'Bearer ${await currentUser.getIdToken()}'}
               : null;
         }
+
         final res = await _dio.get(
           endpoint,
+          queryParameters: (isGuest && phone != null && phone.isNotEmpty)
+              ? {'phone': phone}
+              : null,
           options: authOptions != null
               ? Options(headers: authOptions, receiveTimeout: const Duration(seconds: 4))
               : Options(receiveTimeout: const Duration(seconds: 4)),
         );
         if (res.statusCode == 200 && res.data is Map) {
-          final data = res.data as Map<String, dynamic>;
-          final mappedOrder = _mapTrackingResponseToOrder(data, orderId);
+          final rawMap = res.data as Map<String, dynamic>;
+          final mappedOrder = _mapTrackingResponseToOrder(rawMap, orderId, existing);
           if (mappedOrder != null) {
-            // Update local storage with live backend status
-            final list = _loadLocalOrders();
-            final idx = list.indexWhere((o) => o.id == orderId);
+            final targetPartitionUid = mappedOrder.customerId ?? currentUid;
+            final scopedList = _loadLocalOrders(targetPartitionUid);
+            final idx = scopedList.indexWhere((o) => o.id == orderId);
             if (idx != -1) {
-              list[idx] = mappedOrder;
+              scopedList[idx] = mappedOrder;
             } else {
-              list.insert(0, mappedOrder);
+              scopedList.insert(0, mappedOrder);
             }
-            await _saveLocalOrders(list);
+            await _saveLocalOrders(scopedList, targetPartitionUid);
             return mappedOrder;
           }
         }
@@ -224,7 +375,44 @@ class OrdersRepositoryImpl implements OrdersRepository {
         if (doc.exists && doc.data() != null) {
           final data = doc.data()!;
           data['id'] = doc.id;
-          return CustomerOrder.fromJson(data);
+          final order = CustomerOrder.fromJson(data);
+          final targetPartitionUid = order.customerId ?? currentUid;
+          final scopedList = _loadLocalOrders(targetPartitionUid);
+          final idx = scopedList.indexWhere((o) => o.id == orderId);
+          if (idx != -1) {
+            scopedList[idx] = order;
+          } else {
+            scopedList.insert(0, order);
+          }
+          await _saveLocalOrders(scopedList, targetPartitionUid);
+          return order;
+        }
+
+        // Also query by orderNumber if orderId is a reference like "862096"
+        final cleanRef = orderId.replaceAll('#', '').trim();
+        final numQuery = int.tryParse(cleanRef);
+        if (numQuery != null) {
+          final querySnap = await _firestore
+              .collection('orders')
+              .where('orderNumber', isEqualTo: numQuery)
+              .limit(1)
+              .get();
+          if (querySnap.docs.isNotEmpty) {
+            final qDoc = querySnap.docs.first;
+            final data = qDoc.data();
+            data['id'] = qDoc.id;
+            final order = CustomerOrder.fromJson(data);
+            final targetPartitionUid = order.customerId ?? currentUid;
+            final scopedList = _loadLocalOrders(targetPartitionUid);
+            final idx = scopedList.indexWhere((o) => o.id == order.id);
+            if (idx != -1) {
+              scopedList[idx] = order;
+            } else {
+              scopedList.insert(0, order);
+            }
+            await _saveLocalOrders(scopedList, targetPartitionUid);
+            return order;
+          }
         }
       } catch (_) {}
     }
@@ -234,78 +422,93 @@ class OrdersRepositoryImpl implements OrdersRepository {
     try {
       return list.firstWhere((o) => o.id == orderId);
     } catch (_) {
-      return list.isNotEmpty ? list.first : null;
+      return existing ?? (list.isNotEmpty ? list.first : null);
     }
   }
 
-  CustomerOrder? _mapTrackingResponseToOrder(
-      Map<String, dynamic> data, String orderId) {
-    try {
-      final rawStatus = (data['lifecycleStatus'] as String? ??
-              data['status'] as String? ??
-              'PLACED')
-          .toUpperCase();
-      String parsedStatus = 'confirmed';
-      int parsedStep = 1;
+  @visibleForTesting
+  CustomerOrder? mapTrackingResponseForTest(
+      Map<String, dynamic> rawMap, String orderId, [CustomerOrder? existing]) {
+    return _mapTrackingResponseToOrder(rawMap, orderId, existing);
+  }
 
-      if (rawStatus == 'PLACED' || rawStatus == 'NEW') {
-        parsedStatus = 'confirmed';
-        parsedStep = 1;
-      } else if (rawStatus == 'ACCEPTED' || rawStatus == 'PREPARING') {
-        parsedStatus = 'cooking';
-        parsedStep = 2;
-      } else if (rawStatus == 'READY' || rawStatus == 'OUT_FOR_DELIVERY') {
-        parsedStatus = 'out_for_delivery';
-        parsedStep = 3;
-      } else if (rawStatus == 'DELIVERED' || rawStatus == 'COMPLETED') {
-        parsedStatus = 'delivered';
-        parsedStep = 4;
-      }
+  CustomerOrder? _mapTrackingResponseToOrder(
+      Map<String, dynamic> rawMap, String orderId, [CustomerOrder? existing]) {
+    try {
+      final Map<String, dynamic> data = (rawMap['value'] is Map)
+          ? Map<String, dynamic>.from(rawMap['value'] as Map)
+          : (rawMap['data'] is Map)
+              ? Map<String, dynamic>.from(rawMap['data'] as Map)
+              : rawMap;
+
+      final serverStatus = data['status'] as String? ??
+          data['orderStatus'] as String? ??
+          data['lifecycleStatus'] as String?;
+
+      final (parsedStatus, parsedStep) = CustomerOrder.resolveLifecycleStatus(
+        status: data['status'] as String? ?? (serverStatus == null ? existing?.status : null),
+        orderStatus: data['orderStatus'] as String?,
+        lifecycleStatus: data['lifecycleStatus'] as String?,
+      );
 
       final restaurant = data['restaurant'] as Map<String, dynamic>?;
-      final kName = restaurant?['displayName'] as String? ?? 'Unknown';
-      final kId = restaurant?['restaurantId'] as String? ?? '';
+      final kName = restaurant?['displayName'] as String? ?? existing?.kitchenName ?? 'Unknown';
+      final kId = restaurant?['restaurantId'] as String? ?? existing?.kitchenId ?? '';
+      final kAddr = restaurant?['address'] as String? ??
+          (data['kitchenAddress'] as String?) ??
+          existing?.kitchenAddress ??
+          (kId.contains('pune')
+              ? 'Near Kumar Galaxy, Bhusari Colony, Kothrud, Pune - 411038'
+              : 'Near RTC Bus Stand, Tirupati, Andhra Pradesh - 517501');
+      final kPhone = restaurant?['phone'] as String? ??
+          restaurant?['contactPhone'] as String? ??
+          data['kitchenPhone'] as String? ??
+          existing?.kitchenPhone;
+
+      final serverTotal = (data['totalAmount'] as num?)?.toInt() ??
+          (data['total'] as num?)?.toInt() ??
+          ((data['pricing'] is Map ? (data['pricing'] as Map)['total'] as num? : null)?.toInt());
+
+      final orderNumberStr = data['orderNumber']?.toString() ?? existing?.orderNumber;
+
+      final Map<String, dynamic>? deliveryMap = data['delivery'] is Map
+          ? Map<String, dynamic>.from(data['delivery'] as Map)
+          : (data['deliveryMetadata'] is Map
+              ? Map<String, dynamic>.from(data['deliveryMetadata'] as Map)
+              : (data.containsKey('delivery') ? null : data));
+      final parsedDelivery = deliveryMap != null
+          ? DeliveryTrackingInfo.fromTrackingMap(deliveryMap)
+          : null;
 
       return CustomerOrder(
         id: orderId,
+        orderNumber: orderNumberStr,
         kitchenId: kId,
         kitchenName: kName,
-        kitchenAddress: null,
-        items: const [],
-        total: 0,
+        kitchenAddress: kAddr,
+        kitchenPhone: kPhone,
+        items: existing?.items ?? const [],
+        total: serverTotal ?? existing?.total ?? 0,
         status: parsedStatus,
         statusStep: parsedStep,
-        eta: parsedStatus == 'delivered' ? 'Delivered' : 'Arriving in 20 mins',
+        eta: parsedStatus == 'delivered'
+            ? 'Delivered'
+            : (data['eta'] as String? ?? existing?.eta ?? 'Arriving in 20 mins'),
         paymentMode: data['paymentStatus'] != null
-            ? 'Paid (${data['paymentStatus']})'
-            : 'UPI (Google Pay)',
-        deliveryAddress: 'Delivery Address',
-        createdAt: DateTime.now(),
+            ? (data['isCOD'] == true ? 'Cash on Delivery (COD)' : 'Direct UPI (${data['paymentStatus']})')
+            : existing?.paymentMode ?? 'Cash on Delivery (COD)',
+        deliveryAddress: data['deliveryAddress'] as String? ?? existing?.deliveryAddress ?? 'Delivery Address',
+        createdAt: existing?.createdAt ?? DateTime.now(),
+        customerId: existing?.customerId,
+        customerName: existing?.customerName,
+        customerPhone: existing?.customerPhone,
+        guestTrackingToken: existing?.guestTrackingToken,
+        paymentClaimStatus: existing?.paymentClaimStatus,
+        delivery: parsedDelivery,
       );
     } catch (_) {
       return null;
     }
-  }
-
-  List<CustomerOrder> _loadLocalOrders() {
-    final raw = _prefs.getString(_keyOrders);
-    if (raw == null || raw.isEmpty) return [];
-    try {
-      final decoded = jsonDecode(raw) as List;
-      return decoded
-          .map((e) => CustomerOrder.fromJson(e as Map<String, dynamic>))
-          .where((o) =>
-              !o.id.startsWith('ORD-892104') &&
-              !o.id.startsWith('ORD-761298'))
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<void> _saveLocalOrders(List<CustomerOrder> orders) async {
-    final encoded = jsonEncode(orders.map((o) => o.toJson()).toList());
-    await _prefs.setString(_keyOrders, encoded);
   }
 
   @override
@@ -322,14 +525,14 @@ class OrdersRepositoryImpl implements OrdersRepository {
       );
     }
 
-    // Resolve the canonical order from local cache so a claim failure still
-    // preserves the order ID and any guest-tracking token the customer needs
-    // to retry tracking. This call never creates a new order.
-    final existing = _loadLocalOrders()
-        .where((o) => o.id == orderId)
-        .toList();
-    final CustomerOrder? current =
-        existing.isNotEmpty ? existing.first : null;
+    final currentUid = _resolveCurrentUid();
+    var existing = _loadLocalOrders(currentUid).where((o) => o.id == orderId).toList();
+    var targetUid = currentUid;
+    if (existing.isEmpty && currentUid != null) {
+      existing = _loadLocalOrders(null).where((o) => o.id == orderId).toList();
+      if (existing.isNotEmpty) targetUid = null;
+    }
+    final CustomerOrder? current = existing.isNotEmpty ? existing.first : null;
 
     try {
       final response = await _dio.post(
@@ -354,14 +557,20 @@ class OrdersRepositoryImpl implements OrdersRepository {
           : null;
 
       final status = ok ? PaymentClaimStatus.verified : PaymentClaimStatus.failed;
-      final resolved = current?.copyWith(paymentClaimStatus: status) ??
+      final resolved = current?.copyWith(
+            paymentClaimStatus: status,
+            status: ok && (current.status == 'pending_payment' || current.status == 'pending')
+                ? 'placed'
+                : current.status,
+            statusStep: ok && (current.statusStep == 0) ? 1 : current.statusStep,
+          ) ??
           CustomerOrder(
             id: orderId,
             kitchenId: '',
             kitchenName: '',
             total: 0,
-            status: 'pending',
-            statusStep: 0,
+            status: ok ? 'placed' : 'pending_payment',
+            statusStep: ok ? 1 : 0,
             eta: '',
             paymentMode: 'UPI (Awaiting Verification)',
             createdAt: DateTime.now(),
@@ -369,15 +578,13 @@ class OrdersRepositoryImpl implements OrdersRepository {
             paymentClaimStatus: status,
           );
 
-      final list = _loadLocalOrders();
+      final list = _loadLocalOrders(targetUid);
       list.removeWhere((o) => o.id == orderId);
       list.insert(0, resolved);
-      await _saveLocalOrders(list);
+      await _saveLocalOrders(list, targetUid);
 
       return PaymentClaimResult(orderId, status, message: message);
     } catch (e) {
-      // A network failure is NOT a payment failure: the claim was never
-      // received. Preserve the order and let the customer retry safely.
       final resolved = current?.copyWith(
             paymentClaimStatus: PaymentClaimStatus.pending,
           ) ??
@@ -386,7 +593,7 @@ class OrdersRepositoryImpl implements OrdersRepository {
             kitchenId: '',
             kitchenName: '',
             total: 0,
-            status: 'pending',
+            status: 'pending_payment',
             statusStep: 0,
             eta: '',
             paymentMode: 'UPI (Awaiting Verification)',
@@ -395,10 +602,10 @@ class OrdersRepositoryImpl implements OrdersRepository {
             paymentClaimStatus: PaymentClaimStatus.pending,
           );
 
-      final list = _loadLocalOrders();
+      final list = _loadLocalOrders(targetUid);
       list.removeWhere((o) => o.id == orderId);
       list.insert(0, resolved);
-      await _saveLocalOrders(list);
+      await _saveLocalOrders(list, targetUid);
 
       return PaymentClaimResult(
         orderId,

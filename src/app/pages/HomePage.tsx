@@ -1,5 +1,9 @@
 import { HomeExperiencePage } from '@/features/experience';
 
-export function HomePage() {
-  return <HomeExperiencePage />;
+export interface HomePageProps {
+  defaultProvider?: 'all' | 'kitchens';
+}
+
+export function HomePage({ defaultProvider }: HomePageProps = {}) {
+  return <HomeExperiencePage defaultProvider={defaultProvider} />;
 }

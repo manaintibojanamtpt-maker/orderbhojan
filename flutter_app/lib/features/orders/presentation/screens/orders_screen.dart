@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../app/routes/app_router.dart';
@@ -53,6 +54,13 @@ class _OrdersScreenState extends State<OrdersScreen>
         ),
         backgroundColor: BhojanColors.surface,
         elevation: 0.5,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.person_outline_rounded, color: BhojanColors.onSurface),
+            tooltip: 'Profile & Settings',
+            onPressed: () => context.push(AppRoutes.profile),
+          ),
+        ],
         centerTitle: false,
         bottom: TabBar(
           controller: _tabController,
@@ -91,25 +99,29 @@ class _OrdersScreenState extends State<OrdersScreen>
   Widget _buildActiveOrdersTab(List<CustomerOrder> activeOrders) {
     if (activeOrders.isEmpty) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(BhojanDimens.space32),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(
+            horizontal: BhojanDimens.space24,
+            vertical: BhojanDimens.space16,
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 80,
-                height: 80,
+                width: 68,
+                height: 68,
                 decoration: const BoxDecoration(
                   color: BhojanColors.primaryContainer,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.soup_kitchen_outlined,
-                  size: 40,
+                  size: 36,
                   color: BhojanColors.primary,
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               const Text(
                 'No Active Orders',
                 style: TextStyle(
@@ -128,7 +140,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               BhojanButton(
                 label: 'Order Fresh Meals',
                 width: 200,
@@ -177,23 +189,29 @@ class _OrdersScreenState extends State<OrdersScreen>
                   top: Radius.circular(BhojanDimens.radiusLarge)),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.delivery_dining,
-                        size: 20, color: BhojanColors.primary),
-                    const SizedBox(width: 8),
-                    Text(
-                      order.eta,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: BhojanColors.primaryDark,
+                Expanded(
+                  child: Row(
+                    children: [
+                      const Icon(Icons.delivery_dining,
+                          size: 20, color: BhojanColors.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          order.eta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: BhojanColors.primaryDark,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -203,7 +221,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                     border: Border.all(color: BhojanColors.outline, width: 0.8),
                   ),
                   child: Text(
-                    order.id,
+                    order.displayReference,
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -302,57 +320,79 @@ class _OrdersScreenState extends State<OrdersScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          order.paymentMode,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: BhojanColors.onSurfaceVariant,
-                          ),
+                    Expanded(
+                      child: Text(
+                        order.paymentMode,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: BhojanColors.onSurfaceVariant,
                         ),
-                        Text(
-                          '₹${order.total}',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: BhojanColors.onSurface,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                    Row(
-                      children: [
-                        OutlinedButton(
-                          onPressed: () =>
-                              _showCallKitchenSheet(context, order),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: BhojanColors.primary,
-                            side: const BorderSide(color: BhojanColors.outline),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20)),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 8),
-                          ),
-                          child: const Text('Call Kitchen'),
+                    const SizedBox(width: 8),
+                    Text(
+                      '₹${order.total}',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: BhojanColors.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 12),
+
+                // Responsive Dual Actions: Call Kitchen & Track Live guaranteed 0-overflow
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _showCallKitchenSheet(context, order),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: BhojanColors.primary,
+                          side: const BorderSide(color: BhojanColors.outline),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20)),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          visualDensity: VisualDensity.compact,
                         ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          onPressed: () =>
-                              context.push('/tracking/${order.id}'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: BhojanColors.primary,
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20)),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 8),
-                            elevation: 0,
+                        child: const Text(
+                          'Call Kitchen',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
-                          child: const Text('Track Live'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => context.push('/tracking/${order.id}'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: BhojanColors.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20)),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          elevation: 0,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text(
+                          'Track Live',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -366,69 +406,115 @@ class _OrdersScreenState extends State<OrdersScreen>
 
   Widget _buildTimelineProgress(int currentStep) {
     final steps = [
+      'Placed',
       'Confirmed',
       'Cooking',
       'On the Way',
       'Delivered',
     ];
 
-    return Row(
-      children: List.generate(steps.length * 2 - 1, (index) {
-        if (index.isOdd) {
-          final stepIndex = index ~/ 2;
-          final isCompleted = stepIndex < currentStep;
-          return Expanded(
-            child: Container(
-              height: 2.5,
-              color: isCompleted
-                  ? BhojanColors.primary
-                  : BhojanColors.outlineVariant,
-            ),
-          );
-        } else {
-          final stepIndex = index ~/ 2;
-          final isCompleted = stepIndex < currentStep;
-          final isCurrent = stepIndex == currentStep - 1;
+    // Map 6-stage lifecycle statusStep (1: Placed, 2: Confirmed, 3: Cooking, 4: Ready, 5: Out for delivery, 6: Delivered)
+    // to 5 visible timeline checkpoints: 0=Placed, 1=Confirmed, 2=Cooking, 3=On the Way, 4=Delivered
+    int activeIndex;
+    if (currentStep <= 0) {
+      activeIndex = -1; // Pending payment
+    } else if (currentStep == 1) {
+      activeIndex = 0; // Placed
+    } else if (currentStep == 2) {
+      activeIndex = 1; // Confirmed
+    } else if (currentStep == 3) {
+      activeIndex = 2; // Cooking
+    } else if (currentStep == 4 || currentStep == 5) {
+      activeIndex = 3; // On the Way
+    } else {
+      activeIndex = 4; // Delivered
+    }
 
-          return Column(
+    return Row(
+      children: List.generate(steps.length, (stepIndex) {
+        final isCompleted = stepIndex <= activeIndex && activeIndex >= 0;
+        final isCurrent = stepIndex == activeIndex;
+        final isFirst = stepIndex == 0;
+        final isLast = stepIndex == steps.length - 1;
+
+        return Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: isCompleted
-                      ? BhojanColors.primary
-                      : BhojanColors.surfaceContainerLow,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isCurrent
-                        ? BhojanColors.goldAccent
-                        : isCompleted
-                            ? BhojanColors.primary
-                            : BhojanColors.outlineVariant,
-                    width: isCurrent ? 2 : 1,
+              Row(
+                children: [
+                  Expanded(
+                    child: isFirst
+                        ? const SizedBox()
+                        : Container(
+                            height: 2.5,
+                            color: stepIndex <= activeIndex && activeIndex >= 0
+                                ? BhojanColors.primary
+                                : BhojanColors.outlineVariant,
+                          ),
                   ),
-                ),
-                child: Center(
-                  child: isCompleted
-                      ? const Icon(Icons.check, size: 12, color: Colors.white)
-                      : null,
-                ),
+                  ExcludeSemantics(
+                    child: Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: isCompleted
+                            ? BhojanColors.primary
+                            : BhojanColors.surfaceContainerLow,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isCurrent
+                              ? BhojanColors.goldAccent
+                              : isCompleted
+                                  ? BhojanColors.primary
+                                  : BhojanColors.outlineVariant,
+                          width: isCurrent ? 2 : 1,
+                        ),
+                      ),
+                      child: Center(
+                        child: isCompleted
+                            ? const Icon(Icons.check, size: 10, color: Colors.white)
+                            : null,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: isLast
+                        ? const SizedBox()
+                        : Container(
+                            height: 2.5,
+                            color: stepIndex < activeIndex && activeIndex >= 0
+                                ? BhojanColors.primary
+                                : BhojanColors.outlineVariant,
+                          ),
+                  ),
+                ],
               ),
               const SizedBox(height: 4),
-              Text(
-                steps[stepIndex],
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
-                  color: isCurrent
-                      ? BhojanColors.primary
-                      : BhojanColors.onSurfaceVariant,
+              Semantics(
+                label: isCurrent
+                    ? '${steps[stepIndex]} (current step)'
+                    : isCompleted
+                        ? '${steps[stepIndex]} (completed)'
+                        : steps[stepIndex],
+                excludeSemantics: true,
+                child: Text(
+                  steps[stepIndex],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
+                    color: isCurrent
+                        ? BhojanColors.primary
+                        : BhojanColors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
-          );
-        }
+          ),
+        );
       }),
     );
   }
@@ -681,17 +767,25 @@ class _OrdersScreenState extends State<OrdersScreen>
               ListTile(
                 leading: const Icon(Icons.phone, color: BhojanColors.primary),
                 title: const Text('Home Chef Direct Line'),
-                subtitle: const Text('+91 98450 12345'),
+                subtitle: Text(
+                  order.kitchenPhone != null && order.kitchenPhone!.isNotEmpty
+                      ? (order.kitchenPhone!.startsWith('+91')
+                          ? order.kitchenPhone!
+                          : '+91 ${order.kitchenPhone}')
+                      : '+91 88856 68863',
+                ),
                 trailing: ElevatedButton(
-                  onPressed: () {
+                  onPressed: () async {
                     Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content:
-                            Text('Dialing Home Chef Anju (+91 98450 12345)...'),
-                        backgroundColor: BhojanColors.primary,
-                      ),
-                    );
+                    final phone = order.kitchenPhone ?? '918885668863';
+                    try {
+                      const channel =
+                          MethodChannel('com.bhojanos.customer/speech');
+                      await channel.invokeMethod(
+                          'launchDialer', {'phone': phone});
+                    } catch (e) {
+                      debugPrint('[OrdersScreen] launchDialer error: $e');
+                    }
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: BhojanColors.primary,
@@ -710,8 +804,8 @@ class _OrdersScreenState extends State<OrdersScreen>
   void _showReceiptDialog(BuildContext context, CustomerOrder order) {
     final subtotal =
         order.items.fold<int>(0, (sum, i) => sum + (i.price * i.qty));
-    final deliveryFee = 35;
-    final packagingFee = 25;
+    const deliveryFee = 35;
+    const packagingFee = 25;
     final gst = ((subtotal * 0.05).round());
 
     showDialog(
@@ -774,23 +868,23 @@ class _OrdersScreenState extends State<OrdersScreen>
                 ],
               ),
               const SizedBox(height: 4),
-              Row(
+              const Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Packaging Fee',
+                  Text('Packaging Fee',
                       style: TextStyle(
                           fontSize: 12, color: BhojanColors.onSurfaceVariant)),
-                  Text('₹$packagingFee', style: const TextStyle(fontSize: 12)),
+                  Text('₹$packagingFee', style: TextStyle(fontSize: 12)),
                 ],
               ),
               const SizedBox(height: 4),
-              Row(
+              const Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Delivery Fee',
+                  Text('Delivery Fee',
                       style: TextStyle(
                           fontSize: 12, color: BhojanColors.onSurfaceVariant)),
-                  Text('₹$deliveryFee', style: const TextStyle(fontSize: 12)),
+                  Text('₹$deliveryFee', style: TextStyle(fontSize: 12)),
                 ],
               ),
               const SizedBox(height: 4),

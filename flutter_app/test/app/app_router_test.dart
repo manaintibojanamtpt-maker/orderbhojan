@@ -4,7 +4,9 @@ import 'package:orderbhojan/app/routes/app_router.dart';
 void main() {
   group('BhojanRouter Path Definitions', () {
     test('Core route paths match Sprint 1 architectural blueprint', () {
+      expect(AppRoutes.splash, '/splash');
       expect(AppRoutes.home, '/');
+      expect(AppRoutes.kitchens, '/kitchens');
       expect(AppRoutes.search, '/search');
       expect(AppRoutes.cart, '/cart');
       expect(AppRoutes.orders, '/orders');

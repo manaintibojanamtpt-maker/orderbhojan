@@ -1056,6 +1056,23 @@ export function useAssistantConversation() {
         return reply;
       }
 
+      // Navigation Intents: "kitchens", "home"
+      const cleanMessageLower = message.trim().toLowerCase();
+      if (/^(go\s+to\s+)?(kitchens|home\s+kitchens|direct\s+kitchens|open\s+kitchens)$/i.test(cleanMessageLower)) {
+        navigate('/kitchens');
+        const reply = 'Opening BhojanOS Direct Home Kitchens with ₹0 platform fees!';
+        setMessages((prev) => [...prev, { id: nextId(), role: 'assistant', text: reply }]);
+        return reply;
+      }
+
+      // Multi-Provider Order Status Query: "where is my order", "order status", "track order"
+      if (/(where\s+is\s+my\s+order|order\s+status|track\s+(my\s+)?order|ఆర్డర్\s*స్టేటస్|ఎక్కడ\s*ఉంది|ऑर्डर\s*स्टेटस)/i.test(cleanMessageLower)) {
+        navigate('/orders');
+        const reply = 'Opening your orders page. You can track preparation and delivery progress here.';
+        setMessages((prev) => [...prev, { id: nextId(), role: 'assistant', text: reply }]);
+        return reply;
+      }
+
       // 2. Hands-Free Checkout Voice Navigation: "Go to checkout" / "View cart" / "Review order"
       const isCheckoutRequest = /^(go\s+to\s+)?(checkout|view\s+cart|open\s+cart|proceed\s+to\s+checkout|review\s+order)$/i.test(
         message.trim(),
@@ -1604,7 +1621,7 @@ const usePostOrderPath =
       readonly forceSpeak?: boolean;
       /** Live agent uses a longer listen window and quieter timeout handling. */
       readonly agentMode?: boolean;
-    }): Promise<'ok' | 'stop' | 'abort' | 'error' | 'timeout'> => {
+    }): Promise<'ok' | 'stop' | 'abort' | 'error' | 'timeout' | 'noise'> => {
       if (!voiceEnabled) return 'error';
 
       // Sheet closed or agent stopped — never open the mic.
@@ -1696,6 +1713,16 @@ const usePostOrderPath =
         if (!sheetOpenRef.current || (agentMode && !voiceAgentActiveRef.current)) {
           hardStopVoiceSession();
           return 'abort';
+        }
+
+        const trimmedTranscript = transcript.trim();
+        // Filter out accidental filler noise like "However,", "Um", "Uh", "Ah", "Like"
+        const isNoiseOnly = /^(?:however|um+|uh+|ah+|like|so|yeah|hmm+|hmmm|oh|well|okay\s*so)[,.]?$/i.test(trimmedTranscript);
+        if (isNoiseOnly) {
+          if (agentMode && sheetOpenRef.current && voiceAgentActiveRef.current) {
+            setVoiceTurnPhase('listening');
+            return 'noise';
+          }
         }
 
         // Hold Thinking until assist + TTS finish — do not reopen mic mid-turn.
@@ -1990,7 +2017,9 @@ const usePostOrderPath =
         await new Promise((r) => setTimeout(r, 350));
       }
 
-      if (options?.playGreetingFirst) {
+      const shouldSpeakGreeting = !options?.skipGreetingAudio && (options?.playGreetingFirst ?? true);
+      if (shouldSpeakGreeting) {
+        setVoiceTurnPhase('speaking');
         const greetAc = new AbortController();
         voiceAbortRef.current = greetAc;
         try {
@@ -1998,6 +2027,7 @@ const usePostOrderPath =
         } catch {
           /* non-fatal */
         } finally {
+          setVoiceTurnPhase('idle');
           if (voiceAbortRef.current === greetAc) {
             voiceAbortRef.current = null;
           }
@@ -2016,6 +2046,11 @@ const usePostOrderPath =
       const outcome = await runVoiceTurn({ forceSpeak: true, agentMode: true });
       if (outcome === 'stop' || outcome === 'abort') {
         break;
+      }
+      if (outcome === 'noise') {
+        await new Promise((r) => setTimeout(r, 180));
+        if (!voiceAgentActiveRef.current || !sheetOpenRef.current) break;
+        continue;
       }
       if (outcome === 'timeout') {
         emptyListenStreak += 1;

@@ -96,6 +96,16 @@ function readEnvFlag(key: FeatureFlagKey): boolean | undefined {
   const raw = (env as Record<string, string | undefined>)[envKey];
   if (raw === 'true') return true;
   if (raw === 'false') return false;
+  if (key === 'FF_OB_SEARCH') {
+    const alias = (env as Record<string, string | undefined>)['VITE_FF_SEARCH_ENABLED'];
+    if (alias === 'true') return true;
+    if (alias === 'false') return false;
+  }
+  if (key === 'FF_OB_DISCOVERY') {
+    const alias = (env as Record<string, string | undefined>)['VITE_FF_DISCOVERY_ENABLED'];
+    if (alias === 'true') return true;
+    if (alias === 'false') return false;
+  }
   return undefined;
 }
 

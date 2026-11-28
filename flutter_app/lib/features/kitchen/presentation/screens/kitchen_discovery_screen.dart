@@ -1,81 +1,58 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import '../../../../core/di/injection.dart';
-import '../../../../core/services/preferences_service.dart';
+import '../../../../app/routes/app_router.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_dimens.dart';
-import '../../data/repositories/kitchen_repository.dart';
-import '../../domain/entities/kitchen.dart';
+import '../../../search/domain/models/search_result.dart';
+import '../../../search/presentation/bloc/search_bloc.dart';
+import '../../../search/presentation/bloc/search_event.dart';
+import '../../../search/presentation/bloc/search_state.dart';
 
 class KitchenDiscoveryScreen extends StatefulWidget {
-  final String? initialCuisine;
+  final String? initialQuery;
 
-  const KitchenDiscoveryScreen({super.key, this.initialCuisine});
+  const KitchenDiscoveryScreen({super.key, this.initialQuery});
 
   @override
   State<KitchenDiscoveryScreen> createState() => _KitchenDiscoveryScreenState();
 }
 
 class _KitchenDiscoveryScreenState extends State<KitchenDiscoveryScreen> {
-  final KitchenRepository _kitchenRepository = sl<KitchenRepository>();
-  List<Kitchen> _allKitchens = [];
-  bool _isLoading = true;
-  String _searchQuery = '';
-  String _selectedFilter = 'All';
-  bool _pureVegOnly = false;
-
-  final List<String> _filters = [
-    'All',
-    'South Indian',
-    'North Indian',
-    'Homestyle Thali',
-    'Biryani',
-    'Snacks',
-  ];
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _debounceTimer;
 
   @override
   void initState() {
     super.initState();
-    _pureVegOnly = sl<PreferencesService>().isPureVeg();
-    if (widget.initialCuisine != null) {
-      _selectedFilter = widget.initialCuisine!;
+    if (widget.initialQuery != null && widget.initialQuery!.isNotEmpty) {
+      _searchController.text = widget.initialQuery!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        context
+            .read<SearchBloc>()
+            .add(SearchQuerySubmitted(widget.initialQuery!));
+      });
     }
-    _loadKitchens();
   }
 
-  Future<void> _loadKitchens() async {
-    setState(() => _isLoading = true);
-    final coords = sl<PreferencesService>().getActiveCoordinates();
-    final kitchens = await _kitchenRepository.getKitchens(
-      userLat: coords?['lat'],
-      userLng: coords?['lng'],
-    );
-    setState(() {
-      _allKitchens = kitchens;
-      _isLoading = false;
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String query) {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) {
+        if (query.trim().isEmpty) {
+          context.read<SearchBloc>().add(const ClearSearchQuery());
+        } else {
+          context.read<SearchBloc>().add(SearchQuerySubmitted(query));
+        }
+      }
     });
-  }
-
-  List<Kitchen> get _filteredKitchens {
-    return _allKitchens.where((k) {
-      final query = _searchQuery.toLowerCase();
-      final matchesSearch = _searchQuery.isEmpty ||
-          k.name.toLowerCase().contains(query) ||
-          (k.chefName != null && k.chefName!.toLowerCase().contains(query)) ||
-          k.cuisines.any((c) => c.toLowerCase().contains(query));
-
-      final matchesFilter = _selectedFilter == 'All' ||
-          k.cuisines.any(
-              (c) => c.toLowerCase().contains(_selectedFilter.toLowerCase())) ||
-          (k.badgeText != null &&
-              k.badgeText!
-                  .toLowerCase()
-                  .contains(_selectedFilter.toLowerCase()));
-
-      final matchesVeg = !_pureVegOnly || k.isPureVeg;
-
-      return matchesSearch && matchesFilter && matchesVeg;
-    }).toList();
   }
 
   @override
@@ -83,428 +60,516 @@ class _KitchenDiscoveryScreenState extends State<KitchenDiscoveryScreen> {
     return Scaffold(
       backgroundColor: BhojanColors.scaffoldBackground,
       appBar: AppBar(
-        backgroundColor: BhojanColors.surface,
-        elevation: 0.5,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: BhojanColors.onSurface),
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/');
-            }
-          },
-        ),
-        title: const Text(
-          'Explore Home Kitchens',
-          style: TextStyle(
-            color: BhojanColors.onSurface,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
+        backgroundColor: Colors.white,
+        elevation: 0,
+        titleSpacing: 16,
+        title: _buildSearchBar(),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.person_outline_rounded, color: BhojanColors.onSurface),
+            tooltip: 'Profile & Settings',
+            onPressed: () => context.push(AppRoutes.profile),
           ),
-        ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: Column(
         children: [
-          // Search & Filter header
-          Container(
-            color: BhojanColors.surface,
-            padding: const EdgeInsets.symmetric(
-                horizontal: BhojanDimens.space16, vertical: 8),
-            child: Column(
-              children: [
-                TextField(
-                  onChanged: (val) => setState(() => _searchQuery = val),
-                  decoration: InputDecoration(
-                    hintText: 'Search home kitchens or regional dishes...',
-                    hintStyle: const TextStyle(
-                        fontSize: 13, color: BhojanColors.onSurfaceVariant),
-                    prefixIcon: const Icon(Icons.search,
-                        size: 20, color: BhojanColors.onSurfaceVariant),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () => setState(() => _searchQuery = ''),
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: BhojanColors.scaffoldBackground,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: BhojanColors.outline),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: BhojanColors.outline),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                // Filter row + Pure Veg Switch
-                Row(
-                  children: [
-                    InkWell(
-                      onTap: () => setState(() => _pureVegOnly = !_pureVegOnly),
-                      borderRadius: BorderRadius.circular(20),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: _pureVegOnly
-                              ? BhojanColors.vegGreen.withOpacity(0.15)
-                              : BhojanColors.scaffoldBackground,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: _pureVegOnly
-                                ? BhojanColors.vegGreen
-                                : BhojanColors.outline,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _pureVegOnly
-                                  ? Icons.check_circle
-                                  : Icons.circle_outlined,
-                              size: 14,
-                              color: _pureVegOnly
-                                  ? BhojanColors.vegGreen
-                                  : BhojanColors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Pure Veg',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: _pureVegOnly
-                                    ? BhojanColors.vegGreen
-                                    : BhojanColors.onSurface,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SizedBox(
-                        height: 34,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _filters.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 6),
-                          itemBuilder: (context, idx) {
-                            final filter = _filters[idx];
-                            final isSelected = _selectedFilter == filter;
-                            return ChoiceChip(
-                              label: Text(
-                                filter,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: isSelected
-                                      ? FontWeight.bold
-                                      : FontWeight.normal,
-                                  color: isSelected
-                                      ? BhojanColors.primary
-                                      : BhojanColors.onSurface,
-                                ),
-                              ),
-                              selected: isSelected,
-                              selectedColor:
-                                  BhojanColors.primary.withOpacity(0.12),
-                              backgroundColor: BhojanColors.scaffoldBackground,
-                              side: BorderSide(
-                                color: isSelected
-                                    ? BhojanColors.primary
-                                    : BhojanColors.outline,
-                              ),
-                              onSelected: (_) =>
-                                  setState(() => _selectedFilter = filter),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // Kitchen List
+          _buildFilterBar(),
           Expanded(
-            child: _isLoading
-                ? const Center(
-                    child:
-                        CircularProgressIndicator(color: BhojanColors.primary))
-                : _filteredKitchens.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.search_off,
-                                size: 48, color: BhojanColors.onSurfaceVariant),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'No kitchens match your filter',
-                              style: TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              'Try clearing filters or search terms',
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  color: BhojanColors.onSurfaceVariant),
-                            ),
-                            const SizedBox(height: 16),
-                            TextButton(
-                              onPressed: () {
-                                setState(() {
-                                  _searchQuery = '';
-                                  _selectedFilter = 'All';
-                                  _pureVegOnly = false;
-                                });
-                              },
-                              child: const Text('Reset All Filters'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : LayoutBuilder(
-                        builder: (context, constraints) {
-                          if (constraints.maxWidth >= 600) {
-                            final cols = constraints.maxWidth >= 900 ? 3 : 2;
-                            return GridView.builder(
-                              padding:
-                                  const EdgeInsets.all(BhojanDimens.space16),
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: cols,
-                                crossAxisSpacing: 16,
-                                mainAxisSpacing: 16,
-                                childAspectRatio: 0.85,
-                              ),
-                              itemCount: _filteredKitchens.length,
-                              itemBuilder: (context, index) {
-                                final kitchen = _filteredKitchens[index];
-                                return _buildKitchenCard(kitchen);
-                              },
-                            );
-                          }
-                          return ListView.builder(
-                            padding: const EdgeInsets.all(BhojanDimens.space16),
-                            itemCount: _filteredKitchens.length,
-                            itemBuilder: (context, index) {
-                              final kitchen = _filteredKitchens[index];
-                              return _buildKitchenCard(kitchen);
-                            },
-                          );
-                        },
-                      ),
+            child: BlocBuilder<SearchBloc, SearchState>(
+              builder: (context, state) {
+                if (state is SearchLoading) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: BhojanColors.primary,
+                    ),
+                  );
+                }
+
+                if (state is SearchError) {
+                  return _buildErrorState(state.message);
+                }
+
+                if (state is SearchEmpty) {
+                  return _buildEmptyState(state.query);
+                }
+
+                if (state is SearchLoaded) {
+                  final items = state.displayedResults;
+                  if (items.isEmpty) {
+                    return _buildEmptyState(state.query);
+                  }
+
+                  final hasPartial = state.response.hasPartialFailure;
+                  final partialMsg = state.response.isDirectFailed
+                      ? 'Direct kitchen results unavailable: ${state.response.directErrorMessage ?? 'Network error'}'
+                      : null;
+
+                  return ListView(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    children: [
+                      if (hasPartial && partialMsg != null)
+                        _buildPartialErrorBanner(partialMsg),
+                      ...items.map((item) => _buildResultCard(context, item)),
+                    ],
+                  );
+                }
+
+                return _buildInitialPrompt();
+              },
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildKitchenCard(Kitchen kitchen) {
+  Widget _buildSearchBar() {
     return Container(
-      margin: const EdgeInsets.only(bottom: BhojanDimens.space16),
+      height: 44,
       decoration: BoxDecoration(
-        color: BhojanColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: BhojanColors.outline.withOpacity(0.6)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        color: BhojanColors.surfaceContainer,
+        borderRadius: BorderRadius.circular(12),
       ),
-      child: InkWell(
-        onTap: () => context.push('/restaurant/${kitchen.id}'),
-        borderRadius: BorderRadius.circular(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Image Stack
-            Stack(
+      child: TextField(
+        controller: _searchController,
+        onChanged: _onSearchChanged,
+        autofocus: widget.initialQuery == null || widget.initialQuery!.isEmpty,
+        style: const TextStyle(
+          fontSize: 14,
+          color: BhojanColors.onSurface,
+        ),
+        decoration: InputDecoration(
+          hintText: 'Search dishes or kitchens...',
+          hintStyle: const TextStyle(
+            fontSize: 14,
+            color: BhojanColors.onSurfaceVariant,
+          ),
+          prefixIcon: const Icon(
+            Icons.search,
+            color: BhojanColors.onSurfaceVariant,
+            size: 20,
+          ),
+          suffixIcon: _searchController.text.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(
+                    Icons.clear,
+                    size: 18,
+                    color: BhojanColors.onSurfaceVariant,
+                  ),
+                  onPressed: () {
+                    _searchController.clear();
+                    context.read<SearchBloc>().add(const ClearSearchQuery());
+                  },
+                )
+              : null,
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterBar() {
+    return BlocBuilder<SearchBloc, SearchState>(
+      builder: (context, state) {
+        return Container(
+          color: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
               children: [
-                ClipRRect(
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(16)),
-                  child: Image.network(
-                    kitchen.imageUrl,
-                    height: 150,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      height: 150,
-                      color: BhojanColors.outline,
-                      child: const Center(
-                        child: Icon(Icons.restaurant,
-                            size: 40, color: BhojanColors.onSurfaceVariant),
+                _buildSegmentChip(
+                  label: 'All Food',
+                  isSelected: state.providerFilter == null,
+                  onTap: () => context.read<SearchBloc>().add(
+                        const SearchProviderFilterChanged(null),
                       ),
+                ),
+                const SizedBox(width: 8),
+                _buildSegmentChip(
+                  label: 'Direct Kitchens',
+                  isSelected: state.providerFilter == SearchProvider.direct,
+                  onTap: () => context.read<SearchBloc>().add(
+                        const SearchProviderFilterChanged(SearchProvider.direct),
+                      ),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  height: 20,
+                  width: 1,
+                  color: BhojanColors.outline,
+                ),
+                const SizedBox(width: 12),
+                FilterChip(
+                  label: Text(
+                    'Pure Veg',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: state.vegOnly
+                          ? BhojanColors.vegGreen
+                          : BhojanColors.onSurfaceVariant,
+                      fontWeight:
+                          state.vegOnly ? FontWeight.w600 : FontWeight.normal,
                     ),
                   ),
-                ),
-                Positioned(
-                  top: 10,
-                  left: 10,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.7),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.star, color: Colors.amber, size: 14),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${kitchen.rating} (${kitchen.ratingCount})',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
+                  selected: state.vegOnly,
+                  onSelected: (selected) {
+                    context
+                        .read<SearchBloc>()
+                        .add(SearchDietaryFilterToggled(selected));
+                  },
+                  backgroundColor: BhojanColors.surfaceContainerLow,
+                  selectedColor: BhojanColors.vegGreenContainer,
+                  side: BorderSide(
+                    color: state.vegOnly
+                        ? BhojanColors.vegGreen
+                        : BhojanColors.outline,
                   ),
-                ),
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: InkWell(
-                    onTap: () async {
-                      final isFav = await sl<PreferencesService>()
-                          .toggleFavoriteKitchen(kitchen.id);
-                      if (mounted) {
-                        setState(() {});
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(isFav
-                                ? 'Added ${kitchen.name} to favorites!'
-                                : 'Removed from favorites'),
-                            duration: const Duration(seconds: 1),
-                            backgroundColor: BhojanColors.primary,
-                          ),
-                        );
-                      }
-                    },
-                    borderRadius: BorderRadius.circular(18),
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.9),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        sl<PreferencesService>().isKitchenFavorite(kitchen.id)
-                            ? Icons.favorite
-                            : Icons.favorite_border,
-                        size: 18,
-                        color: sl<PreferencesService>()
-                                .isKitchenFavorite(kitchen.id)
-                            ? BhojanColors.terracotta
-                            : BhojanColors.onSurface,
-                      ),
-                    ),
+                  avatar: Icon(
+                    Icons.eco,
+                    size: 16,
+                    color: state.vegOnly
+                        ? BhojanColors.vegGreen
+                        : BhojanColors.onSurfaceVariant,
                   ),
-                ),
-                Positioned(
-                  bottom: 10,
-                  right: 10,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      kitchen.etaText,
-                      style: const TextStyle(
-                        color: BhojanColors.onSurface,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
                   ),
                 ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.all(BhojanDimens.space16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          kitchen.name,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: BhojanColors.onSurface,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSegmentChip({
+    required String label,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? BhojanColors.primary : BhojanColors.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: isSelected ? Colors.white : BhojanColors.onSurface,
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPartialErrorBanner(String error) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: BhojanColors.goldContainer,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: BhojanColors.goldAccent),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.info_outline, size: 16, color: BhojanColors.goldDark),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              error,
+              style: const TextStyle(
+                fontSize: 12,
+                color: BhojanColors.goldDark,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResultCard(BuildContext context, SearchResultItem item) {
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: BhojanColors.outline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          context.push(item.destinationRoute);
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  color: BhojanColors.surfaceContainer,
+                  child: item.imageUrl != null && item.imageUrl!.isNotEmpty
+                      ? Image.network(
+                          item.imageUrl!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.restaurant,
+                            color: BhojanColors.textMuted,
+                            size: 32,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        )
+                      : const Icon(
+                          Icons.restaurant,
+                          color: BhojanColors.textMuted,
+                          size: 32,
                         ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        _buildProviderBadge(item),
+                        const Spacer(),
+                        if (item.rating != null)
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.star,
+                                size: 14,
+                                color: BhojanColors.goldAccent,
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                item.rating!.toStringAsFixed(1),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: BhojanColors.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      item.name,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: BhojanColors.onSurface,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (item.subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
                       Text(
-                        '₹${kitchen.priceForTwo} for two',
+                        item.subtitle,
                         style: const TextStyle(
                           fontSize: 12,
                           color: BhojanColors.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    kitchen.cuisines.join(' • '),
-                    style: const TextStyle(
-                        fontSize: 12, color: BhojanColors.onSurfaceVariant),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Icon(Icons.verified,
-                          size: 14, color: BhojanColors.vegGreen),
-                      const SizedBox(width: 4),
-                      Text(
-                        'By Chef ${kitchen.chefName}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: BhojanColors.onSurface,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '${kitchen.distanceKm} km away',
-                        style: const TextStyle(
-                            fontSize: 11, color: BhojanColors.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        if (item.costOrPrice.isNotEmpty)
+                          Text(
+                            item.costOrPrice,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: BhojanColors.primary,
+                            ),
+                          ),
+                        if (item.cuisineTags.isNotEmpty) ...[
+                          if (item.costOrPrice.isNotEmpty)
+                            const SizedBox(width: 8),
+                          Text(
+                            item.cuisineTags.join(', '),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: BhojanColors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProviderBadge(SearchResultItem item) {
+    Color bg;
+    Color text;
+    String label = item.providerBadgeText;
+
+    if (item.isSimulated) {
+      bg = BhojanColors.goldContainer;
+      text = BhojanColors.goldDark;
+      label = '[SIMULATED]';
+    } else if (item.provider == SearchProvider.direct) {
+      bg = BhojanColors.primaryContainer;
+      text = BhojanColors.primary;
+    } else {
+      bg = BhojanColors.terracottaContainer;
+      text = BhojanColors.terracotta;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: text,
+          letterSpacing: 0.3,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInitialPrompt() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.search, size: 56, color: BhojanColors.textMuted),
+            SizedBox(height: 12),
+            Text(
+              'Search for food and kitchens',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: BhojanColors.onSurface,
+              ),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Find authentic home-cooked meals from Direct Kitchens.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: BhojanColors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(String query) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.restaurant_menu,
+                size: 56, color: BhojanColors.textMuted),
+            const SizedBox(height: 12),
+            Text(
+              'No results for "$query"',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: BhojanColors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Try searching for another dish, cuisine, or change the provider filter.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: BhojanColors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState(String error) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline,
+                size: 56, color: BhojanColors.terracotta),
+            const SizedBox(height: 12),
+            const Text(
+              'Search Failed',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: BhojanColors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                color: BhojanColors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () {
+                final query = _searchController.text.trim();
+                if (query.isNotEmpty) {
+                  context.read<SearchBloc>().add(SearchQuerySubmitted(query));
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: BhojanColors.primary),
+              child:
+                  const Text('Try Again', style: TextStyle(color: Colors.white)),
             ),
           ],
         ),

@@ -24,9 +24,19 @@ function foodEligibilityLabel(categoryLabel: string | undefined, price: number |
 }
 
 export function mapSearchItemToResultCard(item: SearchResultItem): MarketplaceSearchResultCard {
-  const matchBadges = item.badge
-    ? [{ id: 'matched' as const, label: item.badge }]
-    : [];
+  const matchBadges: Array<{ id: string; label: string }> = [];
+
+  matchBadges.push({ id: 'direct', label: '[BHOJANOS DIRECT]' });
+
+  if (item.meta?.isVeg === true) {
+    matchBadges.push({ id: 'pure_veg', label: 'Veg' });
+  } else if (item.meta?.isVeg === false) {
+    matchBadges.push({ id: 'non_veg', label: 'Non-Veg' });
+  }
+
+  if (item.badge) {
+    matchBadges.push({ id: 'matched', label: item.badge });
+  }
 
   const isFood = item.type === 'food';
   const kitchenName =
@@ -42,6 +52,10 @@ export function mapSearchItemToResultCard(item: SearchResultItem): MarketplaceSe
     !isFood && item.subtitle?.trim() && item.subtitle.trim() !== kitchenName
       ? [{ field: 'subtitle', snippet: item.subtitle.trim() }]
       : [];
+
+  const storePath = item.slug
+    ? `/restaurant/${item.slug}`
+    : `/search?q=${encodeURIComponent(item.label)}`;
 
   return {
     tenantId: item.id,
@@ -59,6 +73,6 @@ export function mapSearchItemToResultCard(item: SearchResultItem): MarketplaceSe
       : item.type.replace(/_/g, ' '),
     matchBadges,
     highlights,
-    storePath: item.slug ? `/restaurant/${item.slug}` : `/search?q=${encodeURIComponent(item.label)}`,
+    storePath,
   };
 }

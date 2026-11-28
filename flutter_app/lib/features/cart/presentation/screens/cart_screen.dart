@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -8,11 +10,15 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dimens.dart';
 import '../../../../core/widgets/bhojan_button.dart';
 import '../../../../core/widgets/veg_badge.dart';
+import '../../../checkout/presentation/widgets/compact_checkout_footer.dart';
 import '../../../home/presentation/widgets/location_selector_sheet.dart';
+import '../../../kitchen/data/repositories/kitchen_repository.dart';
+import '../../../kitchen/domain/entities/kitchen.dart';
 import '../../domain/entities/cart_item.dart';
 import '../bloc/cart_bloc.dart';
 import '../bloc/cart_event.dart';
 import '../bloc/cart_state.dart';
+import '../widgets/coupon_bottom_sheet.dart';
 
 class CartScreen extends StatefulWidget {
   const CartScreen({super.key});
@@ -24,6 +30,8 @@ class CartScreen extends StatefulWidget {
 class _CartScreenState extends State<CartScreen> {
   bool _noCutlery = true;
   bool _avoidCalling = false;
+  String _etaText = '25-35m';
+  Kitchen? _currentKitchen;
 
   final List<Map<String, dynamic>> _frequentlyAdded = [
     {
@@ -51,6 +59,149 @@ class _CartScreenState extends State<CartScreen> {
           'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=300',
     },
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = sl<PreferencesService>().getActiveAddress();
+    if (saved.isEmpty) {
+      final savedList = sl<PreferencesService>().getSavedAddresses();
+      if (savedList.isNotEmpty &&
+          savedList.first['address'] != null &&
+          savedList.first['address']!.isNotEmpty) {
+        final firstAddr = savedList.first['address']!;
+        sl<PreferencesService>().setActiveAddress(firstAddr);
+        if (savedList.first['lat'] != null && savedList.first['lng'] != null) {
+          final slat = double.tryParse(savedList.first['lat']!);
+          final slng = double.tryParse(savedList.first['lng']!);
+          if (slat != null && slng != null && (slat != 0.0 || slng != 0.0)) {
+            sl<PreferencesService>().setActiveCoordinates(slat, slng);
+          }
+        }
+      }
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        _loadKitchenContext();
+      }
+    });
+  }
+
+  Future<void> _loadKitchenContext() async {
+    final cartState = context.read<CartBloc>().state;
+    if (cartState.kitchenId != null) {
+      try {
+        final k = await sl<KitchenRepository>().getKitchenById(cartState.kitchenId!);
+        if (k != null && mounted) {
+          setState(() {
+            _currentKitchen = k;
+            _etaText = k.etaText.isNotEmpty ? k.etaText : '25-30 mins';
+          });
+          await _syncDeliveryQuote();
+        }
+      } catch (_) {}
+    }
+  }
+
+  static double? _computeDistanceKm(double lat1, double lng1, Kitchen? kitchen) {
+    final kLat = kitchen?.lat;
+    final kLng = kitchen?.lng;
+    if (kLat == null || kLng == null || (kLat == 0.0 && kLng == 0.0)) return null;
+    const r = 6371.0;
+    final dLat = (kLat - lat1) * 3.141592653589793 / 180.0;
+    final dLng = (kLng - lng1) * 3.141592653589793 / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * 3.141592653589793 / 180.0) *
+            math.cos(kLat * 3.141592653589793 / 180.0) *
+            math.sin(dLng / 2) *
+            math.sin(dLng / 2);
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+
+  Future<void> _syncDeliveryQuote() async {
+    if (!mounted) return;
+    final cartBloc = context.read<CartBloc>();
+    final cartState = cartBloc.state;
+    if (cartState.isEmpty) return;
+
+    final userCoords = sl<PreferencesService>().getActiveCoordinates();
+    double? dist;
+    if (userCoords != null &&
+        userCoords['lat'] != null &&
+        userCoords['lng'] != null &&
+        (userCoords['lat'] != 0.0 || userCoords['lng'] != 0.0)) {
+      dist = _computeDistanceKm(
+          userCoords['lat']!, userCoords['lng']!, _currentKitchen);
+    } else if (_currentKitchen?.distanceKm != null &&
+        _currentKitchen!.distanceKm > 0) {
+      dist = _currentKitchen!.distanceKm;
+    }
+
+    if (dist != null) {
+      cartBloc.add(UpdateCartDistanceRequested(distanceKm: dist));
+    }
+
+    if (userCoords != null &&
+        userCoords['lat'] != null &&
+        userCoords['lng'] != null &&
+        cartState.kitchenId != null) {
+      try {
+        final dio = sl<Dio>();
+        final resp = await dio.post(
+          '/api/marketplace/checkout/prepare',
+          data: {
+            'restaurantId': cartState.kitchenId,
+            'orderType': 'delivery',
+            'deliveryType': 'asap',
+            'deliveryTimeSlot': '',
+            'deliveryAddress': {
+              'lat': userCoords['lat'],
+              'lng': userCoords['lng'],
+            },
+            'lines': cartState.items
+                .map((i) => {
+                      'itemId': i.dishId,
+                      'quantity': i.quantity,
+                    })
+                .toList(),
+          },
+        );
+        if (resp.statusCode == 200 && resp.data is Map && mounted) {
+          final data = resp.data as Map;
+          Map<String, dynamic>? quote;
+          if (data['value'] is Map && (data['value'] as Map)['quote'] is Map) {
+            quote = Map<String, dynamic>.from(
+                (data['value'] as Map)['quote'] as Map);
+          } else if (data['data'] is Map &&
+              (data['data'] as Map)['quote'] is Map) {
+            quote = Map<String, dynamic>.from(
+                (data['data'] as Map)['quote'] as Map);
+          } else if (data['quote'] is Map) {
+            quote = Map<String, dynamic>.from(data['quote'] as Map);
+          }
+
+          if (quote != null) {
+            final serverDelFee = (quote['deliveryFee'] as num?)?.toInt();
+            final serverPackFee = (quote['packagingFee'] as num?)?.toInt();
+            final serverGst = (quote['gstAmount'] as num?)?.round();
+            final serverTotal = (quote['grandTotal'] as num?)?.toInt();
+
+            cartBloc.add(UpdateCartDistanceRequested(
+              distanceKm: dist,
+              serverDeliveryFee: serverDelFee,
+              serverPackagingFee: serverPackFee,
+              serverGstAmount: serverGst,
+              serverGrandTotal: serverTotal,
+              serverQuote: quote,
+            ));
+          }
+        }
+      } catch (e) {
+        debugPrint('[CartScreen] Server quote prepare notice: $e');
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,14 +255,14 @@ class _CartScreenState extends State<CartScreen> {
               color: BhojanColors.primary.withOpacity(0.12),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: const Row(
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.bolt, color: BhojanColors.primary, size: 16),
-                SizedBox(width: 4),
+                const Icon(Icons.bolt, color: BhojanColors.primary, size: 16),
+                const SizedBox(width: 4),
                 Text(
-                  '25-30m',
-                  style: TextStyle(
+                  _etaText,
+                  style: const TextStyle(
                     color: BhojanColors.primary,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -123,11 +274,11 @@ class _CartScreenState extends State<CartScreen> {
         ],
       ),
       body: BlocBuilder<CartBloc, CartState>(
-        builder: (context, state) {
-          if (state.isEmpty) {
+        builder: (context, directState) {
+          if (directState.isEmpty) {
             return _buildEmptyCart(context);
           }
-          return _buildCartContent(context, state);
+          return _buildCartHubContent(context, directState);
         },
       ),
       bottomNavigationBar: BlocBuilder<CartBloc, CartState>(
@@ -136,6 +287,16 @@ class _CartScreenState extends State<CartScreen> {
           return _buildStickyBottomBar(context, state);
         },
       ),
+    );
+  }
+
+  Widget _buildCartHubContent(
+    BuildContext context,
+    CartState directState,
+  ) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 88),
+      child: _buildCartContent(context, directState),
     );
   }
 
@@ -191,7 +352,7 @@ class _CartScreenState extends State<CartScreen> {
 
   Widget _buildCartContent(BuildContext context, CartState state) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 120),
+      padding: const EdgeInsets.only(bottom: 88),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -286,6 +447,8 @@ class _CartScreenState extends State<CartScreen> {
                     children: [
                       Text(
                         state.kitchenName ?? "Ammachi's Authentic Kitchen",
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
@@ -298,11 +461,14 @@ class _CartScreenState extends State<CartScreen> {
                           Icon(Icons.verified,
                               size: 14, color: BhojanColors.vegGreen),
                           SizedBox(width: 4),
-                          Text(
-                            '100% Home Kitchen • 1.2 km',
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: BhojanColors.onSurfaceVariant),
+                          Expanded(
+                            child: Text(
+                              '100% Home Kitchen • 1.2 km',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: BhojanColors.onSurfaceVariant),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                       ),
@@ -317,6 +483,11 @@ class _CartScreenState extends State<CartScreen> {
                       context.pop();
                     }
                   },
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   icon: const Icon(Icons.add,
                       size: 16, color: BhojanColors.primary),
                   label: const Text(
@@ -631,15 +802,19 @@ class _CartScreenState extends State<CartScreen> {
   Widget _buildPreferencesSection() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: BhojanDimens.space16),
-      padding: const EdgeInsets.all(BhojanDimens.space16),
-      decoration: BoxDecoration(
+      child: Material(
         color: BhojanColors.surface,
         borderRadius: BhojanDimens.roundedCard,
-        border: Border.all(color: BhojanColors.outline.withOpacity(0.5)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          padding: const EdgeInsets.all(BhojanDimens.space16),
+          decoration: BoxDecoration(
+            borderRadius: BhojanDimens.roundedCard,
+            border: Border.all(color: BhojanColors.outline.withOpacity(0.5)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
           const Text(
             'Delivery & Eco Preferences',
             style: TextStyle(
@@ -683,39 +858,107 @@ class _CartScreenState extends State<CartScreen> {
           ),
         ],
       ),
-    );
+    ),
+  ),
+);
   }
 
   Widget _buildPromoCard(CartState state) {
+    final hasCoupon = state.promoCode != null && state.promoCode!.isNotEmpty;
+
+    if (hasCoupon) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: BhojanDimens.space16),
+        padding: const EdgeInsets.all(BhojanDimens.space16),
+        decoration: BoxDecoration(
+          color: BhojanColors.vegGreen.withValues(alpha: 0.08),
+          borderRadius: BhojanDimens.roundedCard,
+          border: Border.all(color: BhojanColors.vegGreen.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.local_offer, color: BhojanColors.vegGreen, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${state.promoCode} Applied',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: BhojanColors.vegGreen,
+                    ),
+                  ),
+                  Text(
+                    'You saved ₹${state.effectiveDiscount} on this order!',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: BhojanColors.onSurfaceVariant.withValues(alpha: 0.9),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                CouponBottomSheet.show(
+                  context,
+                  kitchenId: state.kitchenId ?? '',
+                  kitchenSlug: _currentKitchen?.slug,
+                );
+              },
+              child: const Text(
+                'CHANGE',
+                style: TextStyle(
+                  color: BhojanColors.primary,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: BhojanDimens.space16),
-      padding: const EdgeInsets.all(BhojanDimens.space16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: BhojanColors.vegGreen.withOpacity(0.08),
+        color: BhojanColors.surface,
         borderRadius: BhojanDimens.roundedCard,
-        border: Border.all(color: BhojanColors.vegGreen.withOpacity(0.3)),
+        border: Border.all(color: BhojanColors.outline.withValues(alpha: 0.6)),
       ),
       child: Row(
         children: [
-          const Icon(Icons.local_offer, color: BhojanColors.vegGreen, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: BhojanColors.primary.withValues(alpha: 0.08),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.discount_outlined, color: BhojanColors.primary, size: 18),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${state.promoCode ?? 'BHOJAN50'} Applied',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: BhojanColors.vegGreen,
+                  'Apply Coupon / View Offers',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: BhojanColors.onSurface,
                   ),
                 ),
                 Text(
-                  'You saved ₹${state.effectiveDiscount} on this order!',
+                  'Save more with authentic kitchen coupons',
                   style: TextStyle(
-                    fontSize: 12,
-                    color: BhojanColors.onSurfaceVariant.withOpacity(0.9),
+                    fontSize: 11,
+                    color: BhojanColors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -723,19 +966,18 @@ class _CartScreenState extends State<CartScreen> {
           ),
           TextButton(
             onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Best offer BHOJAN50 is already applied!'),
-                  duration: Duration(seconds: 1),
-                ),
+              CouponBottomSheet.show(
+                context,
+                kitchenId: state.kitchenId ?? '',
+                kitchenSlug: _currentKitchen?.slug,
               );
             },
             child: const Text(
-              'CHANGE',
+              'APPLY',
               style: TextStyle(
                 color: BhojanColors.primary,
-                fontWeight: FontWeight.bold,
-                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                fontSize: 12.5,
               ),
             ),
           ),
@@ -768,14 +1010,18 @@ class _CartScreenState extends State<CartScreen> {
           _buildBillRow('Item Total', '₹${state.subtotal}'),
           const SizedBox(height: 8),
           _buildBillRow(
-            'Delivery Fee',
-            state.deliveryFee == 0 ? 'FREE' : '₹${state.deliveryFee}',
-            isFree: state.deliveryFee == 0,
+            state.distanceKm != null
+                ? 'Delivery Fee (${state.distanceKm!.toStringAsFixed(1)} km)'
+                : 'Delivery Fee',
+            (state.distanceKm != null && state.deliveryFee == 0)
+                ? 'FREE'
+                : '₹${state.deliveryFee}',
+            isFree: (state.distanceKm != null && state.deliveryFee == 0),
           ),
           const SizedBox(height: 8),
           _buildBillRow('Homestyle Packaging Fee', '₹${state.packagingFee}'),
           const SizedBox(height: 8),
-          _buildBillRow('Govt. Taxes & GST (5%)',
+          _buildBillRow('Govt. Taxes & GST (${state.billingConfig.gstPercent}%)',
               '₹${state.gstAmount.toStringAsFixed(0)}'),
           if (state.effectiveDiscount > 0) ...[
             const SizedBox(height: 8),
@@ -824,7 +1070,11 @@ class _CartScreenState extends State<CartScreen> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'You are saving ₹${state.effectiveDiscount + 35} on this home meal!',
+                    (state.distanceKm != null && state.deliveryFee == 0)
+                        ? 'You are saving ₹${state.effectiveDiscount + 40} with FREE delivery!'
+                        : state.effectiveDiscount > 0
+                            ? 'You are saving ₹${state.effectiveDiscount} with coupon discount!'
+                            : 'Authentic home food prepared fresh on order.',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -892,7 +1142,7 @@ class _CartScreenState extends State<CartScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                const Row(
                   children: [
                     Text(
                       'Delivery Address',
@@ -925,6 +1175,7 @@ class _CartScreenState extends State<CartScreen> {
                 currentAddress: sl<PreferencesService>().getActiveAddress(),
                 onAddressSelected: (newAddr) {
                   setState(() {});
+                  _syncDeliveryQuote();
                 },
               );
             },
@@ -943,58 +1194,12 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Widget _buildStickyBottomBar(BuildContext context, CartState state) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: BhojanColors.surface,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 10,
-            offset: const Offset(0, -3),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'TOTAL PAYABLE',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
-                    color: BhojanColors.onSurfaceVariant,
-                  ),
-                ),
-                Text(
-                  '₹${state.grandTotal}',
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: BhojanColors.onSurface,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(width: 20),
-            Expanded(
-              child: BhojanButton(
-                label: 'Proceed to Checkout',
-                icon: Icons.arrow_forward,
-                onPressed: () {
-                  context.push(AppRoutes.checkout);
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
+    return CompactOrderFooter(
+      totalAmount: state.grandTotal,
+      subtitle: '${state.itemCount} ${state.itemCount == 1 ? "dish" : "dishes"} in order',
+      ctaLabel: 'Proceed to Checkout',
+      ctaIcon: Icons.arrow_forward_rounded,
+      onPressed: () => context.push(AppRoutes.checkout),
     );
   }
 }

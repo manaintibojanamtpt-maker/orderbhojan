@@ -10,6 +10,143 @@ enum PaymentClaimStatus {
   failed,
 }
 
+class DeliveryTrackingInfo {
+  final String? partnerCode;
+  final String? partnerName;
+  final String? riderName;
+  final String? riderPhone;
+  final String? trackingUrl;
+  final int? estimatedDeliveryMinutes;
+  final String? deliveryInstructions;
+  final String? assignmentStatus;
+  final String? lastUpdatedAt;
+
+  const DeliveryTrackingInfo({
+    this.partnerCode,
+    this.partnerName,
+    this.riderName,
+    this.riderPhone,
+    this.trackingUrl,
+    this.estimatedDeliveryMinutes,
+    this.deliveryInstructions,
+    this.assignmentStatus,
+    this.lastUpdatedAt,
+  });
+
+  bool get isCleared => assignmentStatus == 'cleared';
+
+  bool get hasAnyInfo =>
+      !isCleared &&
+      ((partnerName != null && partnerName!.trim().isNotEmpty) ||
+          (riderName != null && riderName!.trim().isNotEmpty) ||
+          (riderPhone != null && riderPhone!.trim().isNotEmpty) ||
+          validatedTrackingUri != null);
+
+  Uri? get validatedTrackingUri {
+    final raw = trackingUrl?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
+      return null;
+    }
+    return uri;
+  }
+
+  String? get validatedDialPhone {
+    final raw = riderPhone?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 10 || digits.length > 15) return null;
+    return raw.startsWith('+') ? '+$digits' : digits;
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (partnerCode != null) 'partnerCode': partnerCode,
+        if (partnerName != null) 'partnerName': partnerName,
+        if (partnerName != null) 'partner': partnerName,
+        if (riderName != null) 'riderName': riderName,
+        if (riderPhone != null) 'riderPhone': riderPhone,
+        if (trackingUrl != null) 'trackingUrl': trackingUrl,
+        if (estimatedDeliveryMinutes != null)
+          'estimatedDeliveryMinutes': estimatedDeliveryMinutes,
+        if (deliveryInstructions != null)
+          'deliveryInstructions': deliveryInstructions,
+        if (assignmentStatus != null) 'assignmentStatus': assignmentStatus,
+        if (lastUpdatedAt != null) 'lastUpdatedAt': lastUpdatedAt,
+      };
+
+  static DeliveryTrackingInfo? fromTrackingMap(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    String? clean(dynamic v) {
+      if (v is! String) return null;
+      final t = v.trim();
+      return t.isEmpty ? null : t;
+    }
+
+    final partnerName = clean(json['partnerName']) ??
+        clean(json['partner']) ??
+        clean(json['deliveryPartner']);
+    final partnerCode = clean(json['partnerCode']);
+    final riderName = clean(json['riderName']);
+    final riderPhone = clean(json['riderPhone']);
+    final rawUrl = clean(json['trackingUrl']) ?? clean(json['trackingLink']);
+    final parsedUrl = rawUrl != null ? Uri.tryParse(rawUrl) : null;
+    final trackingUrl = (parsedUrl != null &&
+            parsedUrl.scheme.toLowerCase() == 'https' &&
+            parsedUrl.host.isNotEmpty)
+        ? parsedUrl.toString()
+        : null;
+    final etaRaw = json['estimatedDeliveryMinutes'];
+    final eta = etaRaw is num && etaRaw > 0 ? etaRaw.toInt() : null;
+    final instructions = clean(json['deliveryInstructions']);
+    final assignmentStatus = clean(json['assignmentStatus']);
+    final lastUpdatedAt = clean(json['lastUpdatedAt']);
+
+    if (assignmentStatus == 'cleared') return null;
+
+    final info = DeliveryTrackingInfo(
+      partnerCode: partnerCode,
+      partnerName: partnerName,
+      riderName: riderName,
+      riderPhone: riderPhone,
+      trackingUrl: trackingUrl,
+      estimatedDeliveryMinutes: eta,
+      deliveryInstructions: instructions,
+      assignmentStatus: assignmentStatus,
+      lastUpdatedAt: lastUpdatedAt,
+    );
+    return info.hasAnyInfo ? info : null;
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is DeliveryTrackingInfo &&
+        other.partnerCode == partnerCode &&
+        other.partnerName == partnerName &&
+        other.riderName == riderName &&
+        other.riderPhone == riderPhone &&
+        other.trackingUrl == trackingUrl &&
+        other.estimatedDeliveryMinutes == estimatedDeliveryMinutes &&
+        other.deliveryInstructions == deliveryInstructions &&
+        other.assignmentStatus == assignmentStatus &&
+        other.lastUpdatedAt == lastUpdatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        partnerCode,
+        partnerName,
+        riderName,
+        riderPhone,
+        trackingUrl,
+        estimatedDeliveryMinutes,
+        deliveryInstructions,
+        assignmentStatus,
+        lastUpdatedAt,
+      );
+}
+
 class CustomerOrderItem {
   final String id;
   final String name;
@@ -57,9 +194,11 @@ class CustomerOrderItem {
 
 class CustomerOrder {
   final String id;
+  final String? orderNumber;
   final String kitchenId;
   final String kitchenName;
   final String? kitchenAddress;
+  final String? kitchenPhone;
   final List<CustomerOrderItem> items;
   final int total;
   final String
@@ -82,12 +221,15 @@ class CustomerOrder {
   // this only records what the customer's claim request resolved to so the UI can
   // distinguish "pending" from "failed" instead of treating both as success.
   final PaymentClaimStatus? paymentClaimStatus;
+  final DeliveryTrackingInfo? delivery;
 
   const CustomerOrder({
     required this.id,
+    this.orderNumber,
     required this.kitchenId,
     required this.kitchenName,
     this.kitchenAddress,
+    this.kitchenPhone,
     required this.items,
     required this.total,
     required this.status,
@@ -102,11 +244,25 @@ class CustomerOrder {
     this.customerPhone,
     this.guestTrackingToken,
     this.paymentClaimStatus,
+    this.delivery,
   });
 
-  bool get isActive => status != 'delivered';
+  bool get isActive => status != 'delivered' && status != 'completed';
+  bool get isPendingPayment => status == 'pending_payment';
+
+  /// Display reference: e.g. #809677 or ORD-XXXXXX
+  String get displayReference {
+    if (orderNumber != null && orderNumber!.isNotEmpty) {
+      return orderNumber!.startsWith('#') ? orderNumber! : '#$orderNumber';
+    }
+    if (id.length > 8) {
+      return '#${id.substring(id.length - 6).toUpperCase()}';
+    }
+    return '#$id';
+  }
 
   CustomerOrder copyWith({
+    String? orderNumber,
     String? status,
     int? statusStep,
     String? eta,
@@ -114,14 +270,18 @@ class CustomerOrder {
     String? customerId,
     String? customerName,
     String? customerPhone,
+    String? kitchenPhone,
     String? guestTrackingToken,
     PaymentClaimStatus? paymentClaimStatus,
+    DeliveryTrackingInfo? delivery,
   }) {
     return CustomerOrder(
       id: id,
+      orderNumber: orderNumber ?? this.orderNumber,
       kitchenId: kitchenId,
       kitchenName: kitchenName,
       kitchenAddress: kitchenAddress,
+      kitchenPhone: kitchenPhone ?? this.kitchenPhone,
       items: items,
       total: total,
       status: status ?? this.status,
@@ -136,6 +296,7 @@ class CustomerOrder {
       customerPhone: customerPhone ?? this.customerPhone,
       guestTrackingToken: guestTrackingToken ?? this.guestTrackingToken,
       paymentClaimStatus: paymentClaimStatus ?? this.paymentClaimStatus,
+      delivery: delivery ?? this.delivery,
     );
   }
 
@@ -147,10 +308,12 @@ class CustomerOrder {
     return {
       'id': id,
       'orderId': id,
+      if (orderNumber != null) 'orderNumber': orderNumber,
       'tenantId': kitchenId,
       'kitchenId': kitchenId,
       'kitchenName': kitchenName,
       'kitchenAddress': kitchenAddress,
+      if (kitchenPhone != null) 'kitchenPhone': kitchenPhone,
       'items': items.map((i) => i.toJson()).toList(),
       'total': total,
       'totalAmount': total,
@@ -176,6 +339,7 @@ class CustomerOrder {
       if (customerPhone != null) 'customerPhone': customerPhone,
       if (guestTrackingToken != null) 'guestTrackingToken': guestTrackingToken,
       if (paymentClaimStatus != null) 'paymentClaimStatus': paymentClaimStatus!.name,
+      if (delivery != null) 'delivery': delivery!.toJson(),
       'customer': {
         'id': customerId,
         'name': customerName ?? 'Customer',
@@ -185,29 +349,15 @@ class CustomerOrder {
   }
 
   factory CustomerOrder.fromJson(Map<String, dynamic> json) {
-    final rawStatus = (json['orderStatus'] as String? ??
-            json['status'] as String? ??
-            'cooking')
-        .toLowerCase();
+    final statusA = json['status'] as String?;
+    final statusB = json['orderStatus'] as String?;
+    final statusC = json['lifecycleStatus'] as String?;
 
-    String parsedStatus = 'cooking';
-    int parsedStep = 2;
-
-    if (rawStatus == 'placed' || rawStatus == 'confirmed') {
-      parsedStatus = 'confirmed';
-      parsedStep = 1;
-    } else if (rawStatus == 'cooking' ||
-        rawStatus == 'preparing' ||
-        rawStatus == 'accepted') {
-      parsedStatus = 'cooking';
-      parsedStep = 2;
-    } else if (rawStatus == 'out_for_delivery' || rawStatus == 'ready') {
-      parsedStatus = 'out_for_delivery';
-      parsedStep = 3;
-    } else if (rawStatus == 'delivered' || rawStatus == 'completed') {
-      parsedStatus = 'delivered';
-      parsedStep = 4;
-    }
+    final (parsedStatus, parsedStep) = resolveLifecycleStatus(
+      status: statusA,
+      orderStatus: statusB,
+      lifecycleStatus: statusC,
+    );
 
     final kitchenId = json['tenantId'] as String? ??
         json['kitchenId'] as String? ??
@@ -219,15 +369,26 @@ class CustomerOrder {
 
     final total = (json['totalAmount'] as num?)?.toInt() ??
         (json['total'] as num?)?.toInt() ??
+        ((json['pricing'] is Map ? (json['pricing'] as Map)['total'] as num? : null)?.toInt()) ??
         0;
+
+    final rawOrderNumber = json['orderNumber'];
+    final String? orderNumStr = rawOrderNumber?.toString();
+
+    final kitchenPhone = json['kitchenPhone'] as String? ??
+        json['restaurantPhone'] as String? ??
+        (json['restaurant'] is Map ? (json['restaurant'] as Map)['phone'] as String? : null) ??
+        (json['tenant'] is Map ? (json['tenant'] as Map)['contactPhone'] as String? ?? (json['tenant'] as Map)['phone'] as String? : null);
 
     return CustomerOrder(
       id: json['id'] as String? ??
           json['orderId'] as String? ??
-          'ORD-${DateTime.now().millisecondsSinceEpoch}',
+          (orderNumStr != null ? 'ORD-$orderNumStr' : 'ORD-${DateTime.now().millisecondsSinceEpoch}'),
+      orderNumber: orderNumStr,
       kitchenId: kitchenId,
       kitchenName: kitchenName,
       kitchenAddress: json['kitchenAddress'] as String?,
+      kitchenPhone: kitchenPhone,
       items: (json['items'] as List<dynamic>?)
               ?.map((item) =>
                   CustomerOrderItem.fromJson(item as Map<String, dynamic>))
@@ -235,11 +396,10 @@ class CustomerOrder {
           [],
       total: total,
       status: parsedStatus,
-      statusStep:
-          json['statusStep'] is int ? json['statusStep'] as int : parsedStep,
+      statusStep: parsedStep,
       eta: json['eta'] as String? ??
           (parsedStatus == 'delivered' ? 'Delivered' : 'Arriving in 25 mins'),
-      paymentMode: json['paymentMode'] as String? ?? 'UPI (Google Pay)',
+      paymentMode: json['paymentMode'] as String? ?? 'Cash on Delivery (COD)',
       deliveryAddress: json['deliveryAddress'] as String?,
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
@@ -253,21 +413,147 @@ class CustomerOrder {
           (json['customer'] is Map ? (json['customer'] as Map)['phone'] as String? : null),
       guestTrackingToken: json['guestTrackingToken'] as String?,
       paymentClaimStatus: _parsePaymentClaimStatus(json['paymentClaimStatus']),
+      delivery: DeliveryTrackingInfo.fromTrackingMap(
+        json['delivery'] is Map
+            ? Map<String, dynamic>.from(json['delivery'] as Map)
+            : (json['deliveryMetadata'] is Map
+                ? Map<String, dynamic>.from(json['deliveryMetadata'] as Map)
+                : json),
+      ),
     );
   }
 
   static String _toPosOrderStatus(String status) {
     switch (status.toLowerCase()) {
-      case 'confirmed':
+      case 'placed':
+      case 'new':
+      case 'created':
+      case 'pending':
         return 'PLACED';
+      case 'confirmed':
+      case 'accepted':
+        return 'CONFIRMED';
       case 'cooking':
+      case 'preparing':
+      case 'in_kitchen':
         return 'PREPARING';
+      case 'ready':
+      case 'ready_for_pickup':
+        return 'READY';
       case 'out_for_delivery':
+      case 'dispatched':
+      case 'on_the_way':
         return 'OUT_FOR_DELIVERY';
       case 'delivered':
+      case 'completed':
         return 'COMPLETED';
       default:
         return 'PLACED';
+    }
+  }
+
+  /// Resolves the authoritative order status and step across status, orderStatus,
+  /// and lifecycleStatus fields, taking the furthest evidenced operational phase.
+  static (String, int) resolveLifecycleStatus({
+    String? status,
+    String? orderStatus,
+    String? lifecycleStatus,
+  }) {
+    int getRank(String? s) {
+      if (s == null) return -99;
+      final lower = s.trim().toLowerCase();
+      if (lower == 'cancelled' ||
+          lower == 'rejected' ||
+          lower == 'expired' ||
+          lower == 'failed_delivery') {
+        return -1; // Terminal
+      }
+      if (lower == 'pending_payment' ||
+          lower == 'payment_pending' ||
+          lower == 'payment_verification') {
+        return 0; // Awaiting payment
+      }
+      if (lower == 'placed' ||
+          lower == 'new' ||
+          lower == 'pending' ||
+          lower == 'created') {
+        return 1; // Order Placed
+      }
+      if (lower == 'confirmed' ||
+          lower == 'accepted') {
+        return 2; // Order Confirmed
+      }
+      if (lower == 'cooking' ||
+          lower == 'preparing' ||
+          lower == 'in_kitchen' ||
+          lower == 'order_preparing' ||
+          lower == 'kitchen_preparing') {
+        return 3; // Preparing
+      }
+      if (lower == 'ready' ||
+          lower == 'ready_for_pickup') {
+        return 4; // Ready
+      }
+      if (lower == 'out_for_delivery' ||
+          lower == 'dispatched' ||
+          lower == 'on_the_way' ||
+          lower == 'in_transit' ||
+          lower == 'picked_up') {
+        return 5; // Out for delivery
+      }
+      if (lower == 'delivered' ||
+          lower == 'completed' ||
+          lower == 'order_completed') {
+        return 6; // Delivered
+      }
+      return 1; // Safe fallback to placed
+    }
+
+    final candidates = [status, orderStatus, lifecycleStatus]
+        .where((s) => s != null && s.trim().isNotEmpty)
+        .map((s) => s!.trim())
+        .toList();
+
+    if (candidates.isEmpty) {
+      return ('placed', 1);
+    }
+
+    // Terminal status takes precedence immediately
+    for (final c in candidates) {
+      if (getRank(c) == -1) {
+        return (c.toLowerCase(), 0);
+      }
+    }
+
+    // Otherwise, pick the candidate with highest advanced rank
+    String best = candidates.first;
+    int highestRank = getRank(best);
+
+    for (final c in candidates.skip(1)) {
+      final rank = getRank(c);
+      if (rank > highestRank) {
+        highestRank = rank;
+        best = c;
+      }
+    }
+
+    switch (highestRank) {
+      case 0:
+        return ('pending_payment', 0);
+      case 1:
+        return ('placed', 1);
+      case 2:
+        return ('confirmed', 2);
+      case 3:
+        return ('cooking', 3);
+      case 4:
+        return ('ready', 4);
+      case 5:
+        return ('out_for_delivery', 5);
+      case 6:
+        return ('delivered', 6);
+      default:
+        return ('placed', 1);
     }
   }
 
@@ -280,4 +566,22 @@ class CustomerOrder {
     }
     return null;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CustomerOrder &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          orderNumber == other.orderNumber &&
+          status == other.status &&
+          statusStep == other.statusStep &&
+          total == other.total &&
+          eta == other.eta &&
+          rating == other.rating &&
+          paymentClaimStatus == other.paymentClaimStatus;
+
+  @override
+  int get hashCode =>
+      Object.hash(id, orderNumber, status, statusStep, total, eta, rating, paymentClaimStatus);
 }

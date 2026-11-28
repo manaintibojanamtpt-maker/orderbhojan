@@ -17,42 +17,69 @@ import type {
 } from '@/types/marketplace-search';
 
 const MOCK_FOODS: SearchResultItem[] = [
+  // --- DIRECT PARTNER KITCHEN FOODS ---
   {
     id: 'food_biryani',
     type: 'food',
     label: 'Hyderabadi Chicken Biryani',
-    subtitle: 'Served with raita and salan',
-    imageUrl: 'https://placehold.co/120x120/orange/white?text=Biryani',
-    meta: { price: 249, isVeg: false },
+    subtitle: 'Mana Inti Kitchen',
+    imageUrl: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=300',
+    slug: 'mana-inti-kitchen',
+    meta: {
+      price: 249,
+      isVeg: false,
+      provider: 'direct',
+      restaurantName: 'Mana Inti Kitchen',
+      cuisine: 'Biryani',
+      category: 'Main Course',
+    },
   },
   {
     id: 'food_paneer',
     type: 'food',
     label: 'Paneer Butter Masala',
-    subtitle: 'Rich creamy gravy',
-    imageUrl: 'https://placehold.co/120x120/green/white?text=Paneer',
-    meta: { price: 199, isVeg: true },
+    subtitle: 'Mana Inti Kitchen',
+    imageUrl: 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=300',
+    slug: 'mana-inti-kitchen',
+    meta: {
+      price: 199,
+      isVeg: true,
+      provider: 'direct',
+      restaurantName: 'Mana Inti Kitchen',
+      cuisine: 'North Indian',
+      category: 'Curries',
+    },
   },
   {
     id: 'food_dosa',
     type: 'food',
     label: 'Masala Dosa',
-    subtitle: 'Crisp dosa with potato masala',
-    imageUrl: 'https://placehold.co/120x120/green/white?text=Dosa',
-    meta: { price: 89, isVeg: true },
+    subtitle: "Lucky's Kitchen",
+    imageUrl: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=300',
+    slug: 'lucky-s-kitchen',
+    meta: {
+      price: 89,
+      isVeg: true,
+      provider: 'direct',
+      restaurantName: "Lucky's Kitchen",
+      cuisine: 'South Indian',
+      category: 'Tiffins & Breakfast',
+    },
   },
   {
     id: 'food_thali',
     type: 'food',
     label: 'Festival Special Thali',
     subtitle: 'Mana Inti Kitchen',
-    imageUrl: 'https://placehold.co/120x120/gold/white?text=Thali',
+    imageUrl: 'https://images.unsplash.com/photo-1610192244261-3f33de3f55e4?w=300',
     slug: 'mana-inti-kitchen',
     meta: {
       price: 399,
       isVeg: true,
+      provider: 'direct',
       restaurantName: 'Mana Inti Kitchen',
-      category: 'Limited time festive platter',
+      cuisine: 'Andhra',
+      category: 'Festive Platter',
     },
   },
   {
@@ -60,15 +87,18 @@ const MOCK_FOODS: SearchResultItem[] = [
     type: 'food',
     label: 'Andhra Veg Thali (Mini)',
     subtitle: "Lucky's Kitchen",
-    imageUrl: 'https://placehold.co/120x120/green/white?text=Thali',
+    imageUrl: 'https://images.unsplash.com/photo-1610192244261-3f33de3f55e4?w=300',
     slug: 'lucky-s-kitchen',
     meta: {
       price: 149,
       isVeg: true,
+      provider: 'direct',
       restaurantName: "Lucky's Kitchen",
-      category: 'Veg Thali (South Indian Meals)',
+      cuisine: 'South Indian',
+      category: 'Veg Meals',
     },
   },
+
 ];
 
 const MOCK_BRANDS: SearchResultItem[] = [
@@ -440,12 +470,25 @@ export function buildSearchPlatformResponse(
 export function buildMenuItemSearchResponse(params: SearchQueryParams): MenuItemSearchResponse {
   const query = params.q.trim();
   const nq = normalizeQuery(query);
-  const items = MOCK_FOODS.filter(
-    (food) =>
-      !nq ||
-      matchesQuery(food.label, query) ||
-      matchesQuery(food.subtitle ?? '', query),
-  ).slice(0, params.limit ?? 12);
+  const items = MOCK_FOODS.filter((food) => {
+    if (params.filters?.vegOnly && food.meta?.isVeg !== true) return false;
+    if (params.filters?.nonVegOnly && food.meta?.isVeg === true) return false;
+    if (params.filters?.cuisines && params.filters.cuisines.length > 0) {
+      const foodCuisine = String(food.meta?.cuisine ?? '').toLowerCase();
+      const matchesCuisine = params.filters.cuisines.some((c) =>
+        foodCuisine.includes(c.toLowerCase()),
+      );
+      if (!matchesCuisine) return false;
+    }
+    if (nq) {
+      const matchLabel = matchesQuery(food.label, query);
+      const matchSubtitle = matchesQuery(food.subtitle ?? '', query);
+      const matchCuisine = food.meta?.cuisine && matchesQuery(String(food.meta.cuisine), query);
+      const matchRest = food.meta?.restaurantName && matchesQuery(String(food.meta.restaurantName), query);
+      if (!matchLabel && !matchSubtitle && !matchCuisine && !matchRest) return false;
+    }
+    return true;
+  }).slice(0, params.limit ?? 12);
 
   return {
     query,

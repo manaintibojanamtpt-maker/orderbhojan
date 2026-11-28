@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { AlertTriangle } from 'lucide-react';
 import { Section } from '@bhojan/storefront-design-system/primitives/Section';
 import { useSearchBrowse } from '@/features/search/hooks/useSearchBrowse';
 import { useMenuItemSearch } from '@/features/search/hooks/useMenuItemSearch';
@@ -83,6 +84,21 @@ export function OrderBhojanSearchExperience() {
         {isSearching ? (
           <div className="space-y-6 py-6">
             <OrderBhojanSearchFiltersBar />
+
+            {/* Partial Failure Resiliency Banner */}
+            {menuSearchQuery.data?.meta?.hasPartialFailure ? (
+              <div
+                className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 flex items-center gap-2.5"
+                role="status"
+                data-testid="search-partial-failure-banner"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+                <span>
+                  {menuSearchQuery.data.meta.directErrorMessage || 'BhojanOS Direct results temporarily unavailable.'}
+                </span>
+              </div>
+            ) : null}
+
             {menuSearchQuery.isFetching && !menuSearchQuery.data && !menuResultsSection ? (
               <OrderBhojanSearchResultsSkeleton />
             ) : null}

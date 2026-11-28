@@ -10,7 +10,7 @@ import {
   fetchBearerToken,
 } from '@/features/auth/application/authService';
 import { bootstrapCustomerSession } from '@/features/auth/application/profileBootstrapService';
-import { mapFirebaseUser } from '@/features/auth/infrastructure/firebaseAuth';
+import { clearGoogleRedirectAttempt, mapFirebaseUser } from '@/features/auth/infrastructure/firebaseAuth';
 import { formatAuthError } from '@/lib/authErrors';
 import { resolveAuthPhase, type AuthPhase, type AuthSessionUser } from '@/features/auth/domain/auth.types';
 import { useAuthSessionStore } from '@/features/auth/store/authSessionStore';
@@ -49,21 +49,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionUser, setSessionUser] = useState<AuthSessionUser | null>(null);
   const [redirectError, setRedirectError] = useState<string | null>(null);
 
+  const [startupError, setStartupError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!isFirebaseConfigured()) {
+      clearGoogleRedirectAttempt();
       return;
     }
 
-    initializeFirebase();
+    let active = true;
 
     let unsubscribe: (() => void) | undefined;
 
+    const failStartup = (message: string) => {
+      if (!active) return;
+      active = false;
+      unsubscribe?.();
+      clearGoogleRedirectAttempt();
+      setStartupError(message);
+    };
+    const deadline = window.setTimeout(() => failStartup('Session initialization timed out. Check your connection and Firebase configuration.'), 15000);
+
     void (async () => {
+      initializeFirebase();
       let redirectSessionUser: AuthSessionUser | null = null;
 
       try {
         await ensureAuthPersistence();
+        if (!active) return;
         const result = await handlePendingGoogleRedirect();
+        if (!active) return;
         redirectSessionUser = result.user;
         if (redirectSessionUser) {
           setSessionUser(redirectSessionUser);
@@ -71,16 +86,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setRedirectError(null);
         }
       } catch (error) {
+        if (!active) return;
+        clearGoogleRedirectAttempt();
         setRedirectError(formatAuthError(error));
         if (import.meta.env.DEV) {
           console.warn('[OrderBhojan] Google redirect result skipped', error);
         }
       }
 
+      if (!active) return;
       unsubscribe = subscribeToAuthState((nextUser) => {
+        if (!active) return;
+        window.clearTimeout(deadline);
         setUser(nextUser);
         const mapped = nextUser ? mapFirebaseUser(nextUser) : null;
-        setSessionUser((previous) => mapped ?? previous ?? redirectSessionUser);
+        // Firebase has resolved this identity, including sign-out from another tab.
+        setSessionUser(mapped);
         setAuthReady(true);
         if (mapped && !mapped.isAnonymous && mapped.provider !== 'guest') {
           useAuthSessionStore.getState().setGuestBrowsing(false);
@@ -98,9 +119,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           },
         });
       });
-    })();
+    })().catch(error => {
+      window.clearTimeout(deadline);
+      failStartup(formatAuthError(error));
+    });
 
     return () => {
+      active = false;
+      window.clearTimeout(deadline);
       unsubscribe?.();
     };
   }, []);
@@ -171,6 +197,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
+  if (startupError) {
+    return <main className="p-6" role="alert">
+      <h1>Could not check your session</h1>
+      <p>{startupError}</p>
+      <button type="button" onClick={() => window.location.reload()}>Retry</button>
+    </main>;
+  }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

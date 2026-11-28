@@ -7,9 +7,17 @@ import { useCategoryStore } from '../../store/categoryStore';
 import type { FoodCategoryId } from '../../domain/experience.types';
 import { HomeSpotlightMockFeed } from './HomeSpotlightMockFeed';
 import { OrderBhojanHomeHero, OrderBhojanHomeCategories } from '@/presentation/discovery';
+import { HomeVoiceHeroCard } from '@/features/assistant';
 import { preloadMarketplaceRouteChunks } from '@/lib/preloadRouteChunks';
 import { DEFAULT_LOCATION_DISCOVERY_CTA } from '@/lib/marketplaceDefaults';
 import { Skeleton } from '@bhojan/storefront-design-system/primitives/Skeleton';
+import { triggerHaptic } from '@/lib/haptics';
+
+export type ProviderFilter = 'all' | 'kitchens';
+
+export interface HomeExperiencePageProps {
+  defaultProvider?: ProviderFilter;
+}
 
 const LOCATION_NUDGE_DISMISSED_KEY = 'ob-location-nudge-dismissed-v1';
 
@@ -70,7 +78,7 @@ function readLocationNudgeDismissed(): boolean {
   }
 }
 
-export function HomeExperiencePage() {
+export function HomeExperiencePage({ defaultProvider }: HomeExperiencePageProps = {}) {
   const discoveryEnabled = useDiscoveryFeatureEnabled();
   const locationEnabled = useLocationFeatureEnabled();
   const activeLocation = useActiveLocation();
@@ -79,6 +87,13 @@ export function HomeExperiencePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { selectedId } = useCategoryStore();
   const [locationNudgeDismissed, setLocationNudgeDismissed] = useState(readLocationNudgeDismissed);
+  const [providerFilter, setProviderFilter] = useState<ProviderFilter>(defaultProvider ?? 'all');
+
+  useEffect(() => {
+    if (defaultProvider) {
+      setProviderFilter(defaultProvider);
+    }
+  }, [defaultProvider]);
 
   useEffect(() => {
     preloadMarketplaceRouteChunks();
@@ -109,7 +124,7 @@ export function HomeExperiencePage() {
   };
 
   return (
-    <div className="bg-[var(--ob-bg,#0E0C0A)] pb-32 min-h-[100dvh] text-[var(--ob-text-primary,#FFF8F0)]">
+    <div className="bg-[var(--ob-bg)] pb-32 min-h-[100dvh] text-[var(--ob-text-primary)]">
       <div className="mx-auto max-w-4xl">
         <OrderBhojanHomeHero />
 
@@ -120,26 +135,89 @@ export function HomeExperiencePage() {
           />
         ) : null}
 
-        {discoveryEnabled ? (
-          <div className="px-4 pt-3.5 sm:px-6">
-            <OrderBhojanHomeCategories compact />
+        {/* AI Voice Assistant Ordering Card */}
+        <div className="px-4 pt-3 sm:px-6">
+          <HomeVoiceHeroCard />
+        </div>
+
+        {/* Provider Filter Chips */}
+        <div className="px-4 pt-3.5 sm:px-6">
+          <div
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
+            role="tablist"
+            aria-label="Provider filters"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={providerFilter === 'all'}
+              data-testid="filter-provider-all"
+              onClick={() => {
+                triggerHaptic('light');
+                setProviderFilter('all');
+              }}
+              className={`ob-press flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition-all shrink-0 touch-manipulation ${
+                providerFilter === 'all'
+                  ? 'bg-[#E8720C] text-white shadow-sm'
+                  : 'bg-[var(--ob-surface)] border border-[var(--ob-border)] text-[var(--ob-text-secondary)] hover:text-[var(--ob-text-primary)]'
+              }`}
+            >
+              All Food
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={providerFilter === 'kitchens'}
+              data-testid="filter-provider-kitchens"
+              onClick={() => {
+                triggerHaptic('light');
+                setProviderFilter('kitchens');
+              }}
+              className={`ob-press flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition-all shrink-0 touch-manipulation ${
+                providerFilter === 'kitchens'
+                  ? 'bg-[#E8720C] text-white shadow-sm'
+                  : 'bg-[var(--ob-surface)] border border-[var(--ob-border)] text-[var(--ob-text-secondary)] hover:text-[var(--ob-text-primary)]'
+              }`}
+            >
+              <span>Home Kitchens</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                  providerFilter === 'kitchens'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                Direct
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Direct BhojanOS Kitchens Section (visible on 'all' or 'kitchens') */}
+        {providerFilter === 'all' || providerFilter === 'kitchens' ? (
+          <div data-testid="home-direct-kitchens-container">
+            {discoveryEnabled ? (
+              <div className="px-4 pt-3.5 sm:px-6">
+                <OrderBhojanHomeCategories compact />
+              </div>
+            ) : null}
+
+            <p
+              className="px-4 pt-2.5 text-xs font-medium leading-snug text-[var(--ob-text-secondary)] sm:px-6"
+              data-testid="home-pricing-trust-banner"
+            >
+              ₹0 platform fee · Kitchen prices · No hidden charges
+            </p>
+
+            <div className="px-4 pt-2.5 sm:px-6">
+              {discoveryEnabled ? (
+                <DiscoveryHomeFeed />
+              ) : (
+                <MockRestaurantFeed categoryId={selectedId} />
+              )}
+            </div>
           </div>
         ) : null}
-
-        <p
-          className="px-4 pt-2.5 text-xs font-medium leading-snug text-[var(--ob-text-secondary)] sm:px-6"
-          data-testid="home-pricing-trust-banner"
-        >
-          ₹0 platform fee · Kitchen prices · No hidden charges
-        </p>
-
-        <div className="px-4 pt-2.5 sm:px-6">
-          {discoveryEnabled ? (
-            <DiscoveryHomeFeed />
-          ) : (
-            <MockRestaurantFeed categoryId={selectedId} />
-          )}
-        </div>
 
         <section className="mt-5 px-4 sm:px-6" aria-label="Why OrderBhojan">
           <Suspense fallback={<TrustStripFallback />}>

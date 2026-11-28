@@ -17,6 +17,7 @@ export type SearchSort =
   | 'alphabetical';
 
 export interface SearchFilters {
+  readonly provider?: 'all' | 'direct';
   readonly cuisines?: readonly string[];
   readonly vegOnly?: boolean;
   readonly nonVegOnly?: boolean;
@@ -68,6 +69,9 @@ export interface MenuItemSearchResponse {
     readonly provider: string;
     readonly totalResults: number;
     readonly tookMs?: number;
+    readonly isDirectFailed?: boolean;
+    readonly directErrorMessage?: string;
+    readonly hasPartialFailure?: boolean;
   };
 }
 

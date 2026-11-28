@@ -113,6 +113,7 @@ export function AppRouter() {
       <Routes>
       <Route element={<MarketplaceLayout />}>
         <Route index element={<RequireBrowseAuth><HomePage /></RequireBrowseAuth>} />
+        <Route path="kitchens" element={<RequireBrowseAuth><HomePage defaultProvider="kitchens" /></RequireBrowseAuth>} />
 
         {import.meta.env.DEV ? (
           <Route
@@ -151,9 +152,7 @@ export function AppRouter() {
           path="orders"
           element={
             <LazyRoute>
-              <RequireAuth>
-                <OrdersExperiencePage />
-              </RequireAuth>
+              <OrdersExperiencePage />
             </LazyRoute>
           }
         />

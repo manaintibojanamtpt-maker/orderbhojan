@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getSearchQueryBehavior } from '@/config/marketplaceQueryPolicy';
 import { useActiveLocation } from '@/features/location';
+import type { MenuItemSearchResponse, SearchResultItem } from '@/types/marketplace-search';
 import { filterLocalMenuItems } from '../domain/localMenuItemSearch';
 import { withSearchClientTimeout } from '../engine/searchClientTimeout';
 import { executeMenuItemSearch, resolveSearchCoords } from '../engine/searchPlatform';
@@ -14,7 +15,7 @@ import { searchKeys, SEARCH_DEBOUNCE_MS } from './searchQueryKeys';
 import { useDebouncedValue } from './useDebouncedValue';
 import { useSearchFeatureEnabled } from './useSearchFeature';
 
-export function useMenuItemSearch(rawQuery: string, limit = 12) {
+export function useMenuItemSearch(rawQuery: string, limit = 16) {
   const enabled = useSearchFeatureEnabled();
   const activeLocation = useActiveLocation();
   const filters = useSearchFilterStore((s) => s.filters);
@@ -32,11 +33,18 @@ export function useMenuItemSearch(rawQuery: string, limit = 12) {
     queryKey: coords
       ? ([...searchKeys.all, 'menu-items', query, coords.lat, coords.lng, filters, limit] as const)
       : ([...searchKeys.all, 'menu-items', query, 'unconfirmed', filters, limit] as const),
-    queryFn: async () => {
+    queryFn: async (): Promise<MenuItemSearchResponse> => {
       if (!coords) throw new Error('Delivery location is required for search');
+      const startMs = Date.now();
       const localItems = filterLocalMenuItems(query, getCachedMenuItemsForSearch(), limit);
+
+      let directItems: SearchResultItem[] = [];
+      let isDirectFailed = false;
+      let directErrorMessage: string | undefined;
+
+      // Direct Search
       try {
-        return await withSearchClientTimeout(
+        const directRes = await withSearchClientTimeout(
           executeMenuItemSearch({
             q: query,
             lat: coords.lat,
@@ -45,17 +53,45 @@ export function useMenuItemSearch(rawQuery: string, limit = 12) {
             filters,
           }),
         );
-      } catch {
-        return {
-          query,
-          items: localItems,
+        directItems = directRes.items.map((item) => ({
+          ...item,
+          badge: item.badge ?? '[BHOJANOS DIRECT]',
           meta: {
-            provider: 'local-cache',
-            totalResults: localItems.length,
-            tookMs: 0,
+            ...(item.meta ?? {}),
+            provider: 'direct',
           },
-        };
+        }));
+      } catch {
+        isDirectFailed = true;
+        directErrorMessage = 'BhojanOS Direct search temporarily unavailable';
+        if (localItems.length > 0) {
+          directItems = localItems;
+        }
       }
+
+      if (isDirectFailed && localItems.length === 0) {
+        throw new Error('Search services are temporarily unavailable');
+      }
+
+      // Filter by vegOnly if selected
+      if (filters.vegOnly) {
+        directItems = directItems.filter((item) => item.meta?.isVeg === true);
+      }
+
+      const combinedItems = directItems;
+
+      return {
+        query,
+        items: combinedItems,
+        meta: {
+          provider: 'direct',
+          totalResults: combinedItems.length,
+          tookMs: Date.now() - startMs,
+          isDirectFailed,
+          directErrorMessage,
+          hasPartialFailure: isDirectFailed && combinedItems.length > 0,
+        },
+      };
     },
     enabled: enabled && hasQuery && coords != null,
     ...searchQuery,

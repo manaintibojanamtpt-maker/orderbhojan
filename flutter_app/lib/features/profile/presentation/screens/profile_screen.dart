@@ -37,6 +37,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
       appBar: AppBar(
         backgroundColor: BhojanColors.surface,
         elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: BhojanColors.onSurface),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            } else {
+              context.go(AppRoutes.home);
+            }
+          },
+          tooltip: 'Back to Home',
+        ),
         title: const Text(
           'Profile & Settings',
           style: TextStyle(
@@ -75,10 +86,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         width: 56,
                         height: 56,
                         decoration: BoxDecoration(
-                          color: BhojanColors.primary,
+                          color: BhojanColors.oliveGreen,
                           shape: BoxShape.circle,
                           border: Border.all(
-                              color: BhojanColors.goldAccent, width: 2),
+                              color: BhojanColors.freshLime, width: 2),
                         ),
                         child: Center(
                           child: Text(
@@ -183,14 +194,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 // Account & Preferences Section
                 _buildSectionTitle('FOOD & DINING PREFERENCES'),
                 const SizedBox(height: 8),
-                Container(
-                  decoration: BoxDecoration(
-                    color: BhojanColors.surface,
-                    borderRadius: BhojanDimens.roundedCard,
-                    border: Border.all(color: BhojanColors.outline, width: 0.8),
-                    boxShadow: BhojanDimens.cardShadow,
-                  ),
-                  child: Column(
+                Material(
+                  color: BhojanColors.surface,
+                  borderRadius: BhojanDimens.roundedCard,
+                  clipBehavior: Clip.antiAlias,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BhojanDimens.roundedCard,
+                      border: Border.all(color: BhojanColors.outline, width: 0.8),
+                      boxShadow: BhojanDimens.cardShadow,
+                    ),
+                    child: Column(
                     children: [
                       SwitchListTile(
                         value: _pureVegFilter,
@@ -301,20 +315,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                   ),
                 ),
+              ),
 
                 const SizedBox(height: 20),
 
                 // Community & Kitchen Partnership
                 _buildSectionTitle('COMMUNITY & PARTNERS'),
                 const SizedBox(height: 8),
-                Container(
-                  decoration: BoxDecoration(
-                    color: BhojanColors.surface,
-                    borderRadius: BhojanDimens.roundedCard,
-                    border: Border.all(color: BhojanColors.outline, width: 0.8),
-                    boxShadow: BhojanDimens.cardShadow,
-                  ),
-                  child: Column(
+                Material(
+                  color: BhojanColors.surface,
+                  borderRadius: BhojanDimens.roundedCard,
+                  clipBehavior: Clip.antiAlias,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BhojanDimens.roundedCard,
+                      border: Border.all(color: BhojanColors.outline, width: 0.8),
+                      boxShadow: BhojanDimens.cardShadow,
+                    ),
+                    child: Column(
                     children: [
                       ListTile(
                         leading: Container(
@@ -396,6 +414,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                   ),
                 ),
+              ),
 
                 const SizedBox(height: 24),
 

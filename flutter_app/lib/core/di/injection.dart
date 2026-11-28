@@ -7,9 +7,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/auth/data/repositories/firebase_auth_repository.dart';
 import '../../features/auth/domain/repositories/auth_repository.dart';
 import '../../features/kitchen/data/repositories/kitchen_repository.dart';
+import '../../features/location/data/repositories/location_repository_impl.dart';
+import '../../features/location/domain/repositories/location_repository.dart';
+import '../../features/location/presentation/bloc/location_bloc.dart';
 import '../../features/orders/data/repositories/orders_repository_impl.dart';
 import '../../features/orders/domain/repositories/orders_repository.dart';
+import '../../features/search/data/repositories/search_repository_impl.dart';
+import '../../features/search/domain/repositories/search_repository.dart';
+import '../../features/search/presentation/bloc/search_bloc.dart';
+import '../../features/cart/presentation/bloc/cart_bloc.dart';
+import '../../features/assistant/services/voice_assistant_service.dart';
+import '../../features/assistant/services/voice_stream_service.dart';
+import '../../features/assistant/presentation/bloc/voice_assistant_bloc.dart';
 import '../config/environment_config.dart';
+import '../network/api_latency_tracker.dart';
 import '../services/preferences_service.dart';
 
 final GetIt sl = GetIt.instance;
@@ -80,6 +91,72 @@ Future<void> configureDependencies({required bool firebaseInitialized}) async {
     );
   }
 
+  if (!sl.isRegistered<LocationRepository>()) {
+    sl.registerLazySingleton<LocationRepository>(
+      () => LocationRepositoryImpl(
+        dio: sl<Dio>(),
+        firestore: firebaseInitialized && sl.isRegistered<FirebaseFirestore>()
+            ? sl<FirebaseFirestore>()
+            : null,
+        auth: firebaseInitialized && sl.isRegistered<FirebaseAuth>()
+            ? sl<FirebaseAuth>()
+            : null,
+        prefs: sl<PreferencesService>(),
+      ),
+    );
+  }
+
+  if (!sl.isRegistered<SearchRepository>()) {
+    sl.registerLazySingleton<SearchRepository>(
+      () => SearchRepositoryImpl(dio: sl<Dio>()),
+    );
+  }
+
+  if (!sl.isRegistered<LocationBloc>()) {
+    sl.registerFactory<LocationBloc>(
+      () => LocationBloc(
+        repository: sl<LocationRepository>(),
+        prefs: sl<PreferencesService>(),
+      ),
+    );
+  }
+
+  if (!sl.isRegistered<SearchBloc>()) {
+    sl.registerFactory<SearchBloc>(
+      () => SearchBloc(
+        repository: sl<SearchRepository>(),
+        prefs: sl<PreferencesService>(),
+      ),
+    );
+  }
+
+  // Cart & Voice Assistant
+  if (!sl.isRegistered<CartBloc>()) {
+    sl.registerLazySingleton<CartBloc>(() => CartBloc());
+  }
+
+  if (!sl.isRegistered<VoiceAssistantService>()) {
+    sl.registerLazySingleton<VoiceAssistantService>(
+      () => VoiceAssistantService(dio: sl.isRegistered<Dio>() ? sl<Dio>() : null),
+    );
+  }
+
+  if (!sl.isRegistered<VoiceStreamService>()) {
+    sl.registerLazySingleton<VoiceStreamService>(
+      () => VoiceStreamService(),
+    );
+  }
+
+  if (!sl.isRegistered<VoiceAssistantBloc>()) {
+    sl.registerFactory<VoiceAssistantBloc>(
+      () => VoiceAssistantBloc(
+        assistantService: sl<VoiceAssistantService>(),
+        streamService: sl<VoiceStreamService>(),
+        directCartBloc: sl<CartBloc>(),
+      ),
+    );
+  }
+
   // 4. Network HTTP Client (Dio) with Standard Timeouts and Telemetry
   if (!sl.isRegistered<Dio>()) {
     final dio = Dio(
@@ -93,6 +170,8 @@ Future<void> configureDependencies({required bool firebaseInitialized}) async {
         },
       ),
     );
+
+    dio.interceptors.add(ApiLatencyTracker.instance);
 
     // Dynamically inject Firebase Auth token when available
     dio.interceptors.add(

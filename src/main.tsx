@@ -60,7 +60,44 @@ function renderApp(): void {
   });
 }
 
+function checkAndApplyDevCacheReset(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const shouldReset = params.has('resetCache') || params.has('reset_cache') || params.get('reset') === '1';
+    if (!shouldReset) return;
+
+    localStorage.removeItem('ob-discovery-feed-v2');
+    localStorage.removeItem('ob-home-hero');
+    localStorage.removeItem('ob-cart-storage');
+    localStorage.removeItem('ob-theme-preference');
+    localStorage.removeItem('theme');
+    localStorage.removeItem('bds-theme-mode');
+    sessionStorage.clear();
+
+    if ('caches' in window) {
+      caches.keys().then((names) => {
+        names.forEach((name) => caches.delete(name));
+      });
+    }
+
+    console.info('[OrderBhojan] Development cache cleared via URL reset parameter.');
+
+    params.delete('resetCache');
+    params.delete('reset_cache');
+    params.delete('reset');
+    const newSearch = params.toString();
+    const newUrl = window.location.pathname + (newSearch ? `?${newSearch}` : '') + window.location.hash;
+    window.history.replaceState(null, '', newUrl);
+  } catch (err) {
+    console.warn('[OrderBhojan] Failed to apply dev cache reset', err);
+  }
+}
+
 async function bootstrap() {
+  if (import.meta.env.DEV) {
+    checkAndApplyDevCacheReset();
+  }
   initTheme();
   markPerf('app_start');
   bootstrapObDebugFromUrl();
@@ -79,7 +116,6 @@ async function bootstrap() {
   );
 
   // Wake Render + start kitchen fetch before React mounts (first paint stays sync-seeded).
-  warmMarketplaceApi();
   warmDefaultDiscoveryHome();
 
   const bootstrapCoords = resolveBootstrapDiscoveryCoords();
@@ -115,6 +151,19 @@ async function bootstrap() {
 
   trackEvent({ name: 'app_ready' });
 
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    void import('@/features/cart/store/cartStore').then(({ useCartStore }) => {
+      (window as any).__useCartStore = useCartStore;
+    });
+    void import('@/features/location/store/locationSessionStore').then(({ useLocationSessionStore }) => {
+      (window as any).__useLocationSessionStore = useLocationSessionStore;
+    });
+    void import('@/features/search/store/searchStore').then(({ useSearchSessionStore, useSearchFilterStore }) => {
+      (window as any).__useSearchSessionStore = useSearchSessionStore;
+      (window as any).__useSearchFilterStore = useSearchFilterStore;
+    });
+  }
+
   // Warm kitchen/menu route chunks after first paint so open skips Suspense skeleton.
   window.setTimeout(() => {
     void import('@/features/food/ui/FoodRoutePage');
@@ -134,6 +183,13 @@ bootstrap().catch((error) => {
   }
   const rootElement = document.getElementById('root');
   if (rootElement) {
-    rootElement.innerHTML = `<div style="padding:2rem;font-family:system-ui;color:#fff;background:#070504;min-height:100vh"><h1>OrderBhojan failed to start</h1><p>${error instanceof Error ? error.message : String(error)}</p></div>`;
+    const title = document.createElement('h1');
+    title.textContent = 'OrderBhojan failed to start';
+    const detail = document.createElement('p');
+    detail.textContent = error instanceof Error ? error.message : String(error);
+    const retry = document.createElement('button');
+    retry.textContent = 'Retry';
+    retry.onclick = () => window.location.reload();
+    rootElement.replaceChildren(title, detail, retry);
   }
 });

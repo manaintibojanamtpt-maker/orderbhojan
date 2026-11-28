@@ -26,6 +26,7 @@ export interface IndiaAddress {
   readonly coordinates: GeoCoordinates;
   readonly geohash?: string;
   readonly formattedAddress?: string;
+  readonly deliveryInstructions?: string;
 }
 
 export type AddressLabel = 'home' | 'work' | 'other';
@@ -79,3 +80,22 @@ export interface RecentLocationEntry {
   readonly coordinates: GeoCoordinates;
   readonly usedAt: string;
 }
+
+/**
+ * Unified provider-neutral delivery location contract shared across
+ * Direct Kitchens, Global Search, and BhojanOS AI Voice Assistant.
+ */
+export interface CustomerDeliveryLocation {
+  readonly addressId?: string;
+  readonly label: string;
+  readonly formattedAddress: string;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly locality?: string;
+  readonly city?: string;
+  readonly postalCode?: string;
+  readonly deliveryInstructions?: string;
+  readonly source: 'gps' | 'saved' | 'manual' | 'recent';
+  readonly isDefault?: boolean;
+}
+

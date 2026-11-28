@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/di/injection.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_dimens.dart';
+import '../../features/assistant/services/voice_action_coordinator.dart';
 import '../../features/auth/presentation/screens/welcome_screen.dart';
 import '../../features/cart/presentation/bloc/cart_bloc.dart';
 import '../../features/cart/presentation/bloc/cart_state.dart';
@@ -15,9 +16,13 @@ import '../../features/kitchen/presentation/screens/kitchen_menu_screen.dart';
 import '../../features/orders/presentation/screens/order_tracking_screen.dart';
 import '../../features/orders/presentation/screens/orders_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
+import '../../features/search/presentation/bloc/search_bloc.dart';
+import '../../features/splash/presentation/screens/splash_screen.dart';
 
 class AppRoutes {
+  static const String splash = '/splash';
   static const String home = '/';
+  static const String kitchens = '/kitchens';
   static const String search = '/search';
   static const String cart = '/cart';
   static const String orders = '/orders';
@@ -38,13 +43,23 @@ class BhojanRouter {
 
   static final GoRouter router = GoRouter(
     navigatorKey: rootNavigatorKey,
-    initialLocation: AppRoutes.home,
+    initialLocation: AppRoutes.splash,
     routes: [
       // 1. Fullscreen Stack Routes (No persistent bottom nav)
+      GoRoute(
+        path: AppRoutes.splash,
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const SplashScreen(),
+      ),
       GoRoute(
         path: AppRoutes.onboarding,
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => const WelcomeScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.profile,
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const ProfileScreen(),
       ),
       GoRoute(
         path: AppRoutes.checkout,
@@ -77,16 +92,21 @@ class BhojanRouter {
         },
       ),
 
-      // 2. Persistent Bottom Navigation Stateful Shell
+      // 2. Persistent Bottom Navigation Stateful Shell (4 Primary Destinations: Home, Kitchens, Cart, Orders)
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return Scaffold(
             body: navigationShell,
+            floatingActionButton: navigationShell.currentIndex == 2
+                ? null
+                : const _FloatingVoiceButton(),
+            floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
             bottomNavigationBar:
                 _BhojanBottomBar(navigationShell: navigationShell),
           );
         },
         branches: [
+          // Branch 0: Home
           StatefulShellBranch(
             routes: [
               GoRoute(
@@ -95,14 +115,32 @@ class BhojanRouter {
               ),
             ],
           ),
+          // Branch 1: Kitchens (with /search compatibility alias)
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: AppRoutes.kitchens,
+                builder: (context, state) => BlocProvider<SearchBloc>(
+                  create: (_) => sl<SearchBloc>(),
+                  child: KitchenDiscoveryScreen(
+                    initialQuery: state.uri.queryParameters['q'] ??
+                        (state.extra is String ? state.extra as String : null),
+                  ),
+                ),
+              ),
+              GoRoute(
                 path: AppRoutes.search,
-                builder: (context, state) => const KitchenDiscoveryScreen(),
+                builder: (context, state) => BlocProvider<SearchBloc>(
+                  create: (_) => sl<SearchBloc>(),
+                  child: KitchenDiscoveryScreen(
+                    initialQuery: state.uri.queryParameters['q'] ??
+                        (state.extra is String ? state.extra as String : null),
+                  ),
+                ),
               ),
             ],
           ),
+          // Branch 2: Cart
           StatefulShellBranch(
             routes: [
               GoRoute(
@@ -111,19 +149,12 @@ class BhojanRouter {
               ),
             ],
           ),
+          // Branch 3: Orders
           StatefulShellBranch(
             routes: [
               GoRoute(
                 path: AppRoutes.orders,
                 builder: (context, state) => const OrdersScreen(),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: AppRoutes.profile,
-                builder: (context, state) => const ProfileScreen(),
               ),
             ],
           ),
@@ -133,85 +164,244 @@ class BhojanRouter {
   );
 }
 
+/// Floating ambient voice assistant entry button
+/// Avoids permanent bottom-navigation slot while keeping Aparna 1-tap accessible.
+class _FloatingVoiceButton extends StatelessWidget {
+  const _FloatingVoiceButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<VoiceActionState>(
+      stream: VoiceActionCoordinator.instance.stateStream,
+      initialData: VoiceActionCoordinator.instance.currentState,
+      builder: (context, snapshot) {
+        final state = snapshot.data ?? VoiceActionCoordinator.instance.currentState;
+        // Auto-hide when voice capsule is actively listening, speaking or processing to prevent duplicate UI
+        final isSessionActive = state.state == VoiceCapsuleState.listening ||
+            state.state == VoiceCapsuleState.speaking ||
+            state.state == VoiceCapsuleState.processing;
+
+        if (isSessionActive) {
+          return const SizedBox.shrink();
+        }
+
+        return Semantics(
+          label: 'Voice Assistant Aparna. Tap to speak.',
+          button: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              elevation: 4,
+              shadowColor: BhojanColors.primary.withValues(alpha: 0.35),
+              child: InkWell(
+                onTap: () {
+                  VoiceActionCoordinator.instance.startVoiceSession();
+                },
+                customBorder: const CircleBorder(),
+                child: Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const LinearGradient(
+                      colors: [BhojanColors.primary, BhojanColors.primaryDark],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    border: Border.all(
+                      color: BhojanColors.goldAccent.withValues(alpha: 0.85),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      Icons.mic_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _BhojanBottomBar extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
   const _BhojanBottomBar({required this.navigationShell});
 
   @override
   Widget build(BuildContext context) {
+    final currentIndex = navigationShell.currentIndex;
+
     return Container(
       decoration: const BoxDecoration(
         color: BhojanColors.surface,
         border: Border(
-          top: BorderSide(color: BhojanColors.outline, width: 0.8),
+          top: BorderSide(color: BhojanColors.outline, width: 0.6),
         ),
-        boxShadow: BhojanDimens.cardShadow,
       ),
-      child: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        backgroundColor: BhojanColors.surface,
-        indicatorColor: BhojanColors.primaryContainer,
-        elevation: 0,
-        height: 64.0,
-        onDestinationSelected: (index) {
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60.0),
+          child: Row(
+            children: [
+              Expanded(
+                child: _buildNavItem(
+                  index: 0,
+                  label: 'Home',
+                  icon: Icons.home_outlined,
+                  selectedIcon: Icons.home_rounded,
+                  currentIndex: currentIndex,
+                ),
+              ),
+              Expanded(
+                child: _buildNavItem(
+                  index: 1,
+                  label: 'Kitchens',
+                  icon: Icons.storefront_outlined,
+                  selectedIcon: Icons.storefront_rounded,
+                  currentIndex: currentIndex,
+                ),
+              ),
+              Expanded(
+                child: _buildCartNavItem(currentIndex),
+              ),
+              Expanded(
+                child: _buildNavItem(
+                  index: 3,
+                  label: 'Orders',
+                  icon: Icons.receipt_long_outlined,
+                  selectedIcon: Icons.receipt_long_rounded,
+                  currentIndex: currentIndex,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavItem({
+    required int index,
+    required String label,
+    required IconData icon,
+    required IconData selectedIcon,
+    required int currentIndex,
+  }) {
+    final isSelected = index == currentIndex;
+
+    return Semantics(
+      label: '$label tab, ${index + 1} of 4',
+      selected: isSelected,
+      button: true,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
           navigationShell.goBranch(
             index,
-            initialLocation: index == navigationShell.currentIndex,
+            initialLocation: index == currentIndex,
           );
         },
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.explore_outlined,
-                color: BhojanColors.onSurfaceVariant),
-            selectedIcon: Icon(Icons.explore, color: BhojanColors.primary),
-            label: 'Explore',
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          decoration: BoxDecoration(
+            color: isSelected ? BhojanColors.lightGreenWash : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.search_outlined,
-                color: BhojanColors.onSurfaceVariant),
-            selectedIcon: Icon(Icons.search, color: BhojanColors.primary),
-            label: 'Search',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                isSelected ? selectedIcon : icon,
+                size: 22,
+                color: isSelected ? BhojanColors.oliveGreen : BhojanColors.onSurfaceVariant,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected ? BhojanColors.oliveGreen : BhojanColors.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: BlocBuilder<CartBloc, CartState>(
-              builder: (context, state) {
-                return Badge(
-                  isLabelVisible: state.itemCount > 0,
-                  label: Text('${state.itemCount}'),
-                  backgroundColor: BhojanColors.primary,
-                  textColor: Colors.white,
-                  child: const Icon(Icons.shopping_bag_outlined,
-                      color: BhojanColors.onSurfaceVariant),
-                );
-              },
-            ),
-            selectedIcon: BlocBuilder<CartBloc, CartState>(
-              builder: (context, state) {
-                return Badge(
-                  isLabelVisible: state.itemCount > 0,
-                  label: Text('${state.itemCount}'),
-                  backgroundColor: BhojanColors.primary,
-                  textColor: Colors.white,
-                  child: const Icon(Icons.shopping_bag,
-                      color: BhojanColors.primary),
-                );
-              },
-            ),
-            label: 'Cart',
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCartNavItem(int currentIndex) {
+    final isSelected = currentIndex == 2;
+
+    return Semantics(
+      label: 'Cart tab, 3 of 4',
+      selected: isSelected,
+      button: true,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          navigationShell.goBranch(
+            2,
+            initialLocation: currentIndex == 2,
+          );
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          decoration: BoxDecoration(
+            color: isSelected ? BhojanColors.lightGreenWash : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined,
-                color: BhojanColors.onSurfaceVariant),
-            selectedIcon: Icon(Icons.receipt_long, color: BhojanColors.primary),
-            label: 'Orders',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              BlocBuilder<CartBloc, CartState>(
+                builder: (context, state) {
+                  return Badge(
+                    isLabelVisible: state.itemCount > 0,
+                    label: Text('${state.itemCount}'),
+                    backgroundColor: BhojanColors.oliveGreen,
+                    textColor: Colors.white,
+                    child: Icon(
+                      isSelected ? Icons.shopping_bag_rounded : Icons.shopping_bag_outlined,
+                      size: 22,
+                      color: isSelected ? BhojanColors.oliveGreen : BhojanColors.onSurfaceVariant,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Cart',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected ? BhojanColors.oliveGreen : BhojanColors.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.person_outline,
-                color: BhojanColors.onSurfaceVariant),
-            selectedIcon: Icon(Icons.person, color: BhojanColors.primary),
-            label: 'Profile',
-          ),
-        ],
+        ),
       ),
     );
   }
