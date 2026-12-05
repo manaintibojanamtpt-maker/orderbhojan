@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../../../app/routes/app_router.dart';
+import '../../../../core/config/environment_config.dart';
 import '../../../../core/di/injection.dart';
 import '../../cart/domain/entities/cart_item.dart';
 import '../../cart/presentation/bloc/cart_bloc.dart';
@@ -8,6 +9,7 @@ import '../../cart/presentation/bloc/cart_event.dart';
 import '../../kitchen/data/models/dish_item.dart';
 import '../../kitchen/data/repositories/kitchen_repository.dart';
 import '../../kitchen/domain/entities/kitchen.dart';
+import 'livekit_voice_service.dart';
 import 'voice_assistant_service.dart';
 import 'voice_stream_service.dart';
 
@@ -87,11 +89,13 @@ class VoiceActionCoordinator {
     VoiceStreamService? streamService,
     VoiceAssistantService? assistantService,
     KitchenRepository? kitchenRepository,
+    LiveKitVoiceService? liveKitService,
   }) {
     return VoiceActionCoordinator._internal(
       streamService: streamService,
       assistantService: assistantService,
       kitchenRepository: kitchenRepository,
+      liveKitService: liveKitService,
     );
   }
 
@@ -99,8 +103,10 @@ class VoiceActionCoordinator {
     VoiceStreamService? streamService,
     VoiceAssistantService? assistantService,
     KitchenRepository? kitchenRepository,
+    LiveKitVoiceService? liveKitService,
   })  : _streamService = streamService ?? VoiceStreamService(),
         _assistantService = assistantService ?? VoiceAssistantService(),
+        _liveKitService = liveKitService ?? LiveKitVoiceService(),
         _kitchenRepository = kitchenRepository ??
             (sl.isRegistered<KitchenRepository>()
                 ? sl<KitchenRepository>()
@@ -112,6 +118,7 @@ class VoiceActionCoordinator {
 
   final VoiceStreamService _streamService;
   final VoiceAssistantService _assistantService;
+  final LiveKitVoiceService _liveKitService;
   final KitchenRepository _kitchenRepository;
 
   final _stateController =
@@ -129,6 +136,11 @@ class VoiceActionCoordinator {
   StreamSubscription? _streamStateSub;
   StreamSubscription? _errorSub;
   StreamSubscription? _playbackSub;
+  StreamSubscription? _lkStateSub;
+  StreamSubscription? _lkTranscriptSub;
+  StreamSubscription? _lkAgentReplySub;
+  StreamSubscription? _lkUiActionSub;
+  StreamSubscription? _lkErrorSub;
 
   void _updateState(VoiceActionState newState) {
     _currentState = newState;
@@ -201,6 +213,114 @@ class VoiceActionCoordinator {
         ));
       }
     });
+
+    // Phase 3.3G: LiveKit + Sarvam real-time voice listeners
+    _lkStateSub = _liveKitService.stateStream.listen((lkState) {
+      if (!_currentState.isVisible) return;
+      final mapped = switch (lkState) {
+        LiveKitVoiceState.idle => VoiceCapsuleState.idle,
+        LiveKitVoiceState.requestingPermission ||
+        LiveKitVoiceState.connecting ||
+        LiveKitVoiceState.reconnecting =>
+          VoiceCapsuleState.connecting,
+        LiveKitVoiceState.listening => VoiceCapsuleState.listening,
+        LiveKitVoiceState.thinking => VoiceCapsuleState.processing,
+        LiveKitVoiceState.speaking => VoiceCapsuleState.speaking,
+        LiveKitVoiceState.muted => VoiceCapsuleState.muted,
+        LiveKitVoiceState.permissionDenied ||
+        LiveKitVoiceState.error =>
+          VoiceCapsuleState.error,
+      };
+      _updateState(_currentState.copyWith(
+        state: mapped,
+        errorMessage: lkState == LiveKitVoiceState.listening
+            ? null
+            : _liveKitService.lastErrorMessage,
+      ));
+    });
+
+    _lkTranscriptSub = _liveKitService.transcriptStream.listen((text) {
+      if (_currentState.isVisible && text.trim().isNotEmpty) {
+        _updateState(_currentState.copyWith(
+          spokenText: text.trim(),
+          livePartialTranscript: text.trim(),
+        ));
+      }
+    });
+
+    _lkAgentReplySub = _liveKitService.agentReplyStream.listen((reply) {
+      if (_currentState.isVisible && reply.trim().isNotEmpty) {
+        _updateState(_currentState.copyWith(
+          assistantReply: reply.trim(),
+        ));
+      }
+    });
+
+    _lkUiActionSub = _liveKitService.uiActionStream.listen((action) {
+      unawaited(_handleLiveKitUiAction(action));
+    });
+
+    _lkErrorSub = _liveKitService.errorStream.listen((err) {
+      if (_currentState.isVisible) {
+        _updateState(_currentState.copyWith(
+          state: VoiceCapsuleState.error,
+          errorMessage: err,
+        ));
+      }
+    });
+  }
+
+  Future<void> _handleLiveKitUiAction(Map<String, dynamic> action) async {
+    final type = (action['type'] ?? '').toString();
+    switch (type) {
+      case 'filter_veg':
+        _updateState(_currentState.copyWith(activeFilter: 'Veg'));
+        try {
+          BhojanRouter.router.go('/kitchens?filter=veg');
+        } catch (_) {}
+      case 'open_kitchen':
+        final slug = (action['slug'] ?? '').toString();
+        if (slug.isNotEmpty) {
+          _updateState(_currentState.copyWith(activeKitchenId: slug));
+          try {
+            BhojanRouter.router.push('/restaurant/$slug');
+          } catch (_) {}
+        }
+      case 'cart_add':
+        final slug = (action['restaurantSlug'] ?? '').toString();
+        final itemId = (action['itemId'] ?? '').toString();
+        final itemName = (action['itemName'] ?? '').toString();
+        final unitPrice = (action['unitPrice'] as num?)?.toInt() ?? 0;
+        final isVeg = action['isVeg'] != false;
+        final qty = (action['quantity'] as num?)?.toInt() ?? 1;
+        if (sl.isRegistered<CartBloc>() && itemId.isNotEmpty) {
+          sl<CartBloc>().add(AddToCartRequested(CartItem(
+            id: itemId,
+            dishId: itemId,
+            name: itemName,
+            unitPrice: unitPrice,
+            quantity: qty,
+            isVeg: isVeg,
+            kitchenId: slug,
+            kitchenName: _currentState.activeKitchenName ?? slug,
+          )));
+        }
+      case 'cart_update':
+        final itemId = (action['itemId'] ?? '').toString();
+        final qty = (action['quantity'] as num?)?.toInt() ?? 1;
+        if (sl.isRegistered<CartBloc>() && itemId.isNotEmpty) {
+          sl<CartBloc>().add(UpdateQuantityRequested(itemId, qty));
+        }
+      case 'cart_remove':
+        final itemId = (action['itemId'] ?? '').toString();
+        if (sl.isRegistered<CartBloc>() && itemId.isNotEmpty) {
+          sl<CartBloc>().add(RemoveFromCartRequested(itemId));
+        }
+      case 'navigate_checkout':
+        try {
+          BhojanRouter.router.push('/checkout');
+        } catch (_) {}
+    }
   }
 
   /// Start a listening turn: attempts cloud streaming first (bounded to 2s),
@@ -210,6 +330,37 @@ class VoiceActionCoordinator {
     _isTurnStarting = true;
 
     try {
+      if (EnvironmentConfig.useLiveKitVoice) {
+        await _streamService.cancelStreaming();
+        // No kitchen is selected yet on a plain navigation to the restaurant
+        // page: fall back to the active route's slug so the backend's
+        // required tenantId isn't empty (otherwise it rejects with 400).
+        String? tenantId = _currentState.activeKitchenId;
+        if (tenantId == null || tenantId.isEmpty) {
+          final currentPath =
+              BhojanRouter.router.routerDelegate.currentConfiguration.uri.path;
+          if (currentPath.startsWith('/restaurant/')) {
+            tenantId = currentPath.replaceFirst('/restaurant/', '');
+          }
+        }
+        if (tenantId == null || tenantId.isEmpty) {
+          // No restaurant selected and no active route: the backend requires
+          // a tenant, so a token request would 400. Surface that clearly.
+          _updateState(_currentState.copyWith(
+            state: VoiceCapsuleState.error,
+            errorMessage:
+                'Open a restaurant to start voice ordering for it.',
+          ));
+          return;
+        }
+        await _liveKitService.startSession(
+          tenantId: tenantId,
+          preferredLanguage: language ?? 'unknown',
+        );
+        return;
+      }
+
+      // Legacy rollback path only (when EnvironmentConfig.useLiveKitVoice == false)
       // 1. Permission check
       final hasPerm = await _streamService.checkMicrophonePermission();
       if (!hasPerm) {
@@ -313,6 +464,23 @@ class VoiceActionCoordinator {
 
   /// Toggle mute/pause listening during active session
   Future<void> toggleMute() async {
+    if (EnvironmentConfig.useLiveKitVoice) {
+      if (_currentState.state == VoiceCapsuleState.speaking) {
+        await _liveKitService.interruptAndListen();
+        return;
+      }
+      if (_currentState.state == VoiceCapsuleState.listening ||
+          _currentState.state == VoiceCapsuleState.connecting) {
+        await _liveKitService.setMicrophoneMuted(true);
+      } else if (_currentState.state == VoiceCapsuleState.muted) {
+        await _liveKitService.setMicrophoneMuted(false);
+      } else if (_currentState.state == VoiceCapsuleState.idle ||
+          _currentState.state == VoiceCapsuleState.error) {
+        await _startListeningTurn(language: 'unknown');
+      }
+      return;
+    }
+
     if (_currentState.state == VoiceCapsuleState.speaking) {
       // Immediate barge-in: cancel speech output and listen to user
       await _assistantService.stopSpeaking();
@@ -334,6 +502,7 @@ class VoiceActionCoordinator {
 
   /// Close ambient voice session
   Future<void> endSession() async {
+    await _liveKitService.endSession();
     await _assistantService.stopSpeaking();
     await _streamService.cancelStreaming();
     _updateState(const VoiceActionState(
