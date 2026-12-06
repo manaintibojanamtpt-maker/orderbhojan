@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../app/routes/app_router.dart';
 import '../../../../core/config/environment_config.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/services/preferences_service.dart';
 import '../../cart/domain/entities/cart_item.dart';
 import '../../cart/presentation/bloc/cart_bloc.dart';
 import '../../cart/presentation/bloc/cart_event.dart';
@@ -90,12 +91,16 @@ class VoiceActionCoordinator {
     VoiceAssistantService? assistantService,
     KitchenRepository? kitchenRepository,
     LiveKitVoiceService? liveKitService,
+    String Function()? currentPathProvider,
+    String Function()? preferredLanguageProvider,
   }) {
     return VoiceActionCoordinator._internal(
       streamService: streamService,
       assistantService: assistantService,
       kitchenRepository: kitchenRepository,
       liveKitService: liveKitService,
+      currentPathProvider: currentPathProvider,
+      preferredLanguageProvider: preferredLanguageProvider,
     );
   }
 
@@ -104,9 +109,13 @@ class VoiceActionCoordinator {
     VoiceAssistantService? assistantService,
     KitchenRepository? kitchenRepository,
     LiveKitVoiceService? liveKitService,
+    String Function()? currentPathProvider,
+    String Function()? preferredLanguageProvider,
   })  : _streamService = streamService ?? VoiceStreamService(),
         _assistantService = assistantService ?? VoiceAssistantService(),
         _liveKitService = liveKitService ?? LiveKitVoiceService(),
+        _currentPathProvider = currentPathProvider,
+        _preferredLanguageProvider = preferredLanguageProvider,
         _kitchenRepository = kitchenRepository ??
             (sl.isRegistered<KitchenRepository>()
                 ? sl<KitchenRepository>()
@@ -120,6 +129,8 @@ class VoiceActionCoordinator {
   final VoiceAssistantService _assistantService;
   final LiveKitVoiceService _liveKitService;
   final KitchenRepository _kitchenRepository;
+  final String Function()? _currentPathProvider;
+  final String Function()? _preferredLanguageProvider;
 
   final _stateController =
       StreamController<VoiceActionState>.broadcast();
@@ -323,39 +334,104 @@ class VoiceActionCoordinator {
     }
   }
 
-  /// Start a listening turn: attempts cloud streaming first (bounded to 2s),
-  /// falling back immediately to on-device SpeechRecognizer if unavailable.
+  String _resolvePreferredLanguageCode() {
+    String raw = '';
+    if (_preferredLanguageProvider != null) {
+      raw = _preferredLanguageProvider();
+    } else if (sl.isRegistered<PreferencesService>()) {
+      raw = sl<PreferencesService>().getLanguage();
+    }
+    final normalized = raw.trim().toLowerCase();
+    if (normalized == 'telugu' || normalized == 'te' || normalized == 'te-in') {
+      return 'te-IN';
+    }
+    if (normalized == 'hindi' || normalized == 'hi' || normalized == 'hi-in') {
+      return 'hi-IN';
+    }
+    return 'en-IN';
+  }
+
+  String _buildWarmGreeting(String languageCode, {required bool hasRestaurant}) {
+    if (hasRestaurant) {
+      return switch (languageCode) {
+        'te-IN' => 'నమస్కారం! నేను మీకు ఎలా సహాయం చేయగలను?',
+        'hi-IN' => 'नमस्ते! मैं आपकी क्या सहायता कर सकती हूँ?',
+        _ => 'Hi! How can I help you?',
+      };
+    }
+    return switch (languageCode) {
+      'te-IN' =>
+        'నమస్కారం! వాయిస్ ఆర్డరింగ్ ప్రారంభించడానికి ఒక రెస్టారెంట్‌ను ఎంచుకోండి.',
+      'hi-IN' =>
+        'नमस्ते! वॉइस ऑर्डरिंग शुरू करने के लिए कृपया कोई रेस्टोरेंट चुनें।',
+      _ =>
+        'Hi! How can I help you? Open a restaurant whenever you are ready to order.',
+    };
+  }
+
+  String? _extractRestaurantIdFromRoute() {
+    String currentPath = '';
+    if (_currentPathProvider != null) {
+      currentPath = _currentPathProvider();
+    } else {
+      try {
+        currentPath =
+            BhojanRouter.router.routerDelegate.currentConfiguration.uri.path;
+      } catch (_) {}
+    }
+    final uri = Uri.tryParse(currentPath);
+    final segments = uri?.pathSegments ?? const <String>[];
+    if (segments.length >= 2 &&
+        segments[0] == 'restaurant' &&
+        segments[1].trim().isNotEmpty) {
+      return Uri.decodeComponent(segments[1].trim());
+    }
+    return null;
+  }
+
+  String? _resolveTenantId({String? explicitKitchenId}) {
+    final explicit = explicitKitchenId?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+    final routeId = _extractRestaurantIdFromRoute();
+    if (routeId != null && routeId.isNotEmpty) {
+      return routeId;
+    }
+    return null;
+  }
+
+  /// Start a listening turn: attempts LiveKit real-time voice when enabled
+  /// and a valid restaurant tenant context is available.
   Future<void> _startListeningTurn({String? language}) async {
     if (_isTurnStarting) return;
     _isTurnStarting = true;
 
     try {
+      final resolvedLang =
+          (language != null && language.trim().isNotEmpty && language != 'unknown')
+              ? language.trim()
+              : _resolvePreferredLanguageCode();
+
       if (EnvironmentConfig.useLiveKitVoice) {
         await _streamService.cancelStreaming();
-        // No kitchen is selected yet on a plain navigation to the restaurant
-        // page: fall back to the active route's slug so the backend's
-        // required tenantId isn't empty (otherwise it rejects with 400).
-        String? tenantId = _currentState.activeKitchenId;
+        final activeId = _currentState.activeKitchenId?.trim();
+        final tenantId = (activeId != null && activeId.isNotEmpty)
+            ? activeId
+            : _resolveTenantId();
         if (tenantId == null || tenantId.isEmpty) {
-          final currentPath =
-              BhojanRouter.router.routerDelegate.currentConfiguration.uri.path;
-          if (currentPath.startsWith('/restaurant/')) {
-            tenantId = currentPath.replaceFirst('/restaurant/', '');
-          }
-        }
-        if (tenantId == null || tenantId.isEmpty) {
-          // No restaurant selected and no active route: the backend requires
-          // a tenant, so a token request would 400. Surface that clearly.
+          // No restaurant selected yet: keep assistant open in warm idle state
+          // with a friendly invitation instead of a premature error or 400 call.
           _updateState(_currentState.copyWith(
-            state: VoiceCapsuleState.error,
-            errorMessage:
-                'Open a restaurant to start voice ordering for it.',
+            state: VoiceCapsuleState.idle,
+            assistantReply: _buildWarmGreeting(resolvedLang, hasRestaurant: false),
+            errorMessage: null,
           ));
           return;
         }
         await _liveKitService.startSession(
           tenantId: tenantId,
-          preferredLanguage: language ?? 'unknown',
+          preferredLanguage: resolvedLang,
         );
         return;
       }
@@ -448,18 +524,51 @@ class VoiceActionCoordinator {
     String? kitchenName,
   }) async {
     await _assistantService.stopSpeaking();
-    _updateState(_currentState.copyWith(
+
+    final resolvedLang = _resolvePreferredLanguageCode();
+    final resolvedTenantId = _resolveTenantId(explicitKitchenId: kitchenId);
+    final previousTenantId = _currentState.activeKitchenId?.trim();
+
+    // Prevent cross-tenant or stale LiveKit rooms when switching restaurants
+    // or opening the assistant on a screen without a selected restaurant.
+    if (EnvironmentConfig.useLiveKitVoice &&
+        _liveKitService.activeRoomName != null &&
+        previousTenantId != resolvedTenantId) {
+      await _liveKitService.endSession();
+    }
+
+    if (EnvironmentConfig.useLiveKitVoice &&
+        (resolvedTenantId == null || resolvedTenantId.isEmpty)) {
+      _updateState(VoiceActionState(
+        isVisible: true,
+        state: VoiceCapsuleState.idle,
+        activeKitchenId: null,
+        activeKitchenName: null,
+        activeFilter: _currentState.activeFilter,
+        spokenText: '',
+        livePartialTranscript: '',
+        assistantReply: _buildWarmGreeting(resolvedLang, hasRestaurant: false),
+        errorMessage: null,
+      ));
+      return;
+    }
+
+    _updateState(VoiceActionState(
       isVisible: true,
       state: VoiceCapsuleState.connecting,
-      activeKitchenId: kitchenId,
-      activeKitchenName: kitchenName,
+      activeKitchenId: resolvedTenantId,
+      activeKitchenName: kitchenName ??
+          (resolvedTenantId == previousTenantId
+              ? _currentState.activeKitchenName
+              : null),
+      activeFilter: _currentState.activeFilter,
       spokenText: '',
       livePartialTranscript: '',
-      assistantReply: 'Hi! How can I help you?',
+      assistantReply: _buildWarmGreeting(resolvedLang, hasRestaurant: true),
       errorMessage: null,
     ));
 
-    await _startListeningTurn(language: 'unknown');
+    await _startListeningTurn(language: resolvedLang);
   }
 
   /// Toggle mute/pause listening during active session
