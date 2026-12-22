@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Store, ShoppingBag, LogOut, Copy, ExternalLink, CheckCircle2, ChevronRight, X, Menu as MenuIcon, AlertCircle, Volume2, VolumeX, ClipboardList, Shield } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { m, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import { DashboardRealtimeProvider } from '../../context/DashboardRealtimeProvider';
 import { OrderAlertProvider, useOrderAlerts } from '../../hooks/useOrderAlerts';
 import { NotificationBell } from '../../modules/notifications/NotificationBell';
@@ -182,7 +182,8 @@ const OwnerLayoutShell: React.FC<{ children: React.ReactNode }> = ({ children })
   ) as Record<string, string>;
 
   return (
-    <div className="flex h-[100dvh] bg-[#0a0a0a] text-white overflow-hidden font-sans">
+    <MotionConfig reducedMotion="user">
+      <div className="fy-root fy-dark flex h-[100dvh] bg-[#0a0a0a] text-white overflow-hidden font-sans">
       
       {/* SaaS Sidebar */}
       <aside className="hidden lg:flex w-72 flex-shrink-0 border-r border-white/10 bg-[#0f0f11] flex-col relative z-20">
@@ -584,7 +585,8 @@ const OwnerLayoutShell: React.FC<{ children: React.ReactNode }> = ({ children })
 
       </main>
 
-    </div>
+      </div>
+    </MotionConfig>
   );
 };
 
