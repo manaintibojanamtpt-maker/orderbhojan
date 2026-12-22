@@ -829,7 +829,7 @@ export default function AdminPanel() {
 
   if (loading) {
     return (
-      <div className="fy-root fy-dark min-h-screen flex items-center justify-center bg-brand-bg dark:bg-dark-bg">
+      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-screen flex items-center justify-center bg-brand-bg dark:bg-dark-bg`}>
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
       </div>
     );
@@ -837,7 +837,7 @@ export default function AdminPanel() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="fy-root fy-dark min-h-screen bg-brand-bg dark:bg-dark-bg flex flex-col md:flex-row transition-colors duration-300">
+      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-screen bg-brand-bg dark:bg-dark-bg flex flex-col md:flex-row transition-colors duration-300`}>
       {/* ZOMATO-STYLE NEW ORDER OVERLAY */}
       <AnimatePresence>
         {newOrderIds.length > 0 && (
