@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTheme } from '../context/ThemeContext';
 import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   loadOpsDashboardSnapshot,
@@ -137,6 +138,7 @@ const MetricCard = ({ title, value, subtitle, icon: Icon, trend, colorClass = "t
 // ============================================================================
 
 export default function SystemHealth() {
+  const { theme } = useTheme();
   const navigate = useNavigate();
   const [incidents, setIncidents] = useState<SystemIncident[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<SystemIncident | null>(null);
@@ -287,7 +289,7 @@ export default function SystemHealth() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="fy-root fy-dark min-h-screen bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white pb-20 transition-colors">
+    <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-screen bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white pb-20 transition-colors`}>
       
       {/* 1. TOP HEADER */}
       <header className="bg-white dark:bg-dark-bg border-b border-gray-200 dark:border-white/5 sticky top-0 z-20 shadow-sm pt-[max(env(safe-area-inset-top),1rem)] sm:pt-0">
