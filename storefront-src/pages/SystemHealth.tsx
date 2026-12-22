@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { m, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   loadOpsDashboardSnapshot,
   OPS_UNAVAILABLE,
@@ -286,7 +286,8 @@ export default function SystemHealth() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white pb-20 transition-colors">
+    <MotionConfig reducedMotion="user">
+    <div className="fy-root fy-dark min-h-screen bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white pb-20 transition-colors">
       
       {/* 1. TOP HEADER */}
       <header className="bg-white dark:bg-dark-bg border-b border-gray-200 dark:border-white/5 sticky top-0 z-20 shadow-sm pt-[max(env(safe-area-inset-top),1rem)] sm:pt-0">
@@ -672,5 +673,6 @@ export default function SystemHealth() {
       </AnimatePresence>
 
     </div>
+    </MotionConfig>
   );
 }
