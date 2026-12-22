@@ -18,6 +18,7 @@ import {
 import { posDb } from '../db/posDatabase';
 import { getOrderSyncService } from '../services/orderSyncService';
 import { useAuthorizedPosTenant } from '../hooks/useAuthorizedPosTenant';
+import { useTheme } from '@/features/theme/themeService';
 import { getFirebaseAuth } from '@/firebase/init';
 import { getAppConfig } from '@/config';
 import { audioAlert } from '../services/audioAlertService';
@@ -60,6 +61,7 @@ export const PosApp: React.FC = () => {
    * this resolves there is no tenant and nothing can trade.
    */
   const tenant = useAuthorizedPosTenant();
+  const { effectiveTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<PosTab>('ONLINE_ORDERS');
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [syncQueueCount, setSyncQueueCount] = useState(0);
@@ -259,7 +261,7 @@ export const PosApp: React.FC = () => {
    */
   if (!hasTenant) {
     return (
-      <div className="fy-root fy-dark min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6 font-sans">
+      <div className={`fy-root ${effectiveTheme === 'dark' ? 'fy-dark' : ''} min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6 font-sans`}>
         <div className="max-w-lg w-full rounded-2xl border border-zinc-800 bg-zinc-900 p-8 flex flex-col gap-5">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-center font-black text-lg">
@@ -354,7 +356,7 @@ export const PosApp: React.FC = () => {
   }
 
   return (
-    <div className="fy-root fy-dark min-h-screen bg-zinc-950 text-white flex flex-col font-sans select-none">
+    <div className={`fy-root ${effectiveTheme === 'dark' ? 'fy-dark' : ''} min-h-screen bg-zinc-950 text-white flex flex-col font-sans select-none`}>
       {/* Top Tablet Header Bar (Touch targets min 48px) */}
       <header className="h-[68px] px-6 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between shrink-0">
         {/* Brand & Restaurant Info */}
