@@ -56,7 +56,6 @@ export default defineConfig(({ mode }) => {
       'react/jsx-runtime': path.resolve(__dirname, './node_modules/react/jsx-runtime'),
       'react/jsx-dev-runtime': path.resolve(__dirname, './node_modules/react/jsx-dev-runtime'),
       'react-router-dom': path.resolve(__dirname, './node_modules/react-router-dom'),
-      'framer-motion': path.resolve(__dirname, './node_modules/framer-motion'),
       clsx: path.resolve(__dirname, './node_modules/clsx'),
       'tailwind-merge': path.resolve(__dirname, './node_modules/tailwind-merge'),
       'lucide-react': path.resolve(__dirname, './node_modules/lucide-react'),

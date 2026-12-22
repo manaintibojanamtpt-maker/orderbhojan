@@ -1,12 +1,25 @@
 import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../context/ThemeContext';
-import { m, AnimatePresence, MotionConfig } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
 import {
   Building2, Users, Activity, Settings, Search, Filter, 
   CheckCircle2, Clock, LogOut, User, ChevronRight, Save, Shield, Key, Home,
-  TrendingUp, RefreshCw, AlertTriangle, Zap, BarChart, Bell, ChevronUp, ChevronDown, ArrowRight, UserPlus, Rocket, BrainCircuit, ImageIcon
+  TrendingUp, RefreshCw, AlertTriangle, Zap, BarChart, Bell, ChevronUp, ChevronDown, ArrowRight, UserPlus, Rocket, BrainCircuit, ImageIcon, ShieldAlert
 } from 'lucide-react';
+import {
+  FernlyAppShell,
+  FernlyAppearanceControls,
+  FernlyBarsChart,
+  FernlyCard,
+  FernlyCardTitle,
+  FernlyGauge,
+  FernlyStatCard,
+  FernlyViewHead,
+  useFernlyAccent,
+  type FernlyNavGroup,
+  type FernlyNotice,
+} from '../components/ui/fernly-shell';
 import { 
   fetchAllTenants, updateTenantStatus,
   updatePlatformTenantSubscription, 
@@ -83,7 +96,8 @@ type PlatformAlert = {
 };
 
 export default function BhojanOSSuperAdmin() {
-  const { theme } = useTheme();
+  const { theme, setTheme } = useTheme();
+  const [accent, setAccent] = useFernlyAccent('#1d7347');
   const navigate = useNavigate();
   const cached = typeof window !== 'undefined' ? readSuperadminCache() : null;
   const [activeTab, setActiveTab] = useState<SuperAdminTab>('overview');
@@ -592,248 +606,133 @@ export default function BhojanOSSuperAdmin() {
     return a;
   }, [tenants, leads]);
 
-  const TABS = [
-    { id: 'overview', icon: Activity, label: 'Overview' },
-    { id: 'beta', icon: Rocket, label: 'Beta' },
-    { id: 'pmf', icon: BrainCircuit, label: 'PMF' },
-    { id: 'tenants', icon: Building2, label: 'Tenants' },
-    { id: 'leads', icon: Users, label: 'Leads' },
-    { id: 'investors', icon: TrendingUp, label: 'Investors' },
-    { id: 'releases', icon: Zap, label: 'Releases' },
-    { id: 'orderbhojan', icon: ImageIcon, label: 'Hero' },
-    { id: 'settings', icon: Settings, label: 'Settings' },
+  const navGroups: FernlyNavGroup[] = [
+    {
+      id: 'command',
+      label: 'Command Center',
+      items: [
+        { id: 'overview', label: 'Command Center', shortLabel: 'Overview', icon: BarChart, mobilePrimary: true },
+        { id: 'tenants', label: 'Tenants', icon: Building2, badge: tenants.filter((t) => t.status === 'pending').length || undefined, mobilePrimary: true },
+        { id: 'leads', label: 'Leads', icon: Users, badge: leads.filter((l) => l.stage === 'new').length || undefined, mobilePrimary: true },
+        { id: 'beta', label: 'Founder Beta', icon: Rocket },
+        { id: 'pmf', label: 'PMF Analytics', icon: BrainCircuit },
+        { id: 'investors', label: 'Investor Data Room', icon: TrendingUp },
+      ],
+    },
+    {
+      id: 'management',
+      label: 'Management',
+      items: [
+        { id: 'releases', label: 'Release Center', icon: Zap },
+        { id: 'orderbhojan', label: 'OrderBhojan Hero', icon: ImageIcon },
+        { id: 'system-health', label: 'System Health', icon: ShieldAlert },
+        { id: 'settings', label: 'Settings', icon: Settings },
+      ],
+    },
   ];
 
+  const shellNotifications: FernlyNotice[] = alerts.map((a) => ({
+    id: a.id,
+    actor: a.type === 'warning' ? 'Platform Alert' : a.type === 'info' ? 'Pipeline' : 'Growth',
+    actorTint: a.type === 'warning' ? '#f5dfb5' : a.type === 'info' ? '#cfd6f7' : '#cdeccf',
+    verb: '—',
+    what: a.message,
+    ago: lastSyncedAt ? `Synced ${lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Live',
+    unread: a.type === 'warning',
+    targetId: a.targetTab,
+  }));
+
+  const activationPct = tenants.length > 0 ? Math.round((activeTenantsCount / tenants.length) * 100) : 0;
+
   return (
-    <MotionConfig reducedMotion="user">
-      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-[100dvh] bg-[#0c0c0c] text-white flex flex-col md:flex-row relative font-sans selection:bg-white/20 selection:text-white`}>
-      
-      {/* Desktop Sidebar (Premium Dark) */}
-      <div className="hidden md:flex flex-col w-[280px] bg-[#111111] border-r border-white/5 shrink-0 h-[100dvh] sticky top-0">
-        <div className="flex items-center px-8 py-8">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center bg-black/50 border border-white/10 shadow-lg">
-              <img src={logo} alt="BhojanOS" className="w-full h-full object-contain p-1" />
-            </div>
-            <span className="text-xl font-black tracking-tight text-white">
-              BhojanOS<span className="text-gray-500 font-medium">Admin</span>
-            </span>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-8">
-          <div>
-            <div className="px-2 text-[10px] font-bold text-gray-500 uppercase tracking-[0.2em] mb-4">Command Center</div>
-            <nav className="space-y-1.5">
-              {[
-                { id: 'overview', label: 'Command Center', icon: BarChart },
-                { id: 'beta', label: 'Founder Beta', icon: Rocket },
-                { id: 'pmf', label: 'PMF Analytics', icon: Activity },
-                { id: 'investors', label: 'Investor Data Room', icon: Building2 },
-                { id: 'tenants', label: 'Tenants', icon: Building2 },
-                { id: 'leads', label: 'Leads', icon: Users }
-              ].map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleTabChange(item.id as SuperAdminTab)}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${
-                    activeTab === item.id 
-                    ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] border border-white/5' 
-                    : 'text-gray-400 hover:bg-white/5 hover:text-white border border-transparent'
-                  }`}
-                >
-                  <item.icon size={18} className={activeTab === item.id ? 'text-white' : 'text-gray-500'} /> 
-                  {item.label}
-                </button>
-              ))}
-            </nav>
-          </div>
-
-          <div>
-            <div className="px-2 text-[10px] font-bold text-gray-500 uppercase tracking-[0.2em] mb-4">Management</div>
-            <nav className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => handleTabChange('releases')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${
-                  activeTab === 'releases' 
-                  ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] border border-white/5' 
-                  : 'text-gray-400 hover:bg-white/5 hover:text-white border border-transparent'
-                }`}
-              >
-                <Rocket size={18} className={activeTab === 'releases' ? 'text-white' : 'text-gray-500'} /> 
-                Release Center
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTabChange('orderbhojan')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${
-                  activeTab === 'orderbhojan'
-                  ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] border border-white/5'
-                  : 'text-gray-400 hover:bg-white/5 hover:text-white border border-transparent'
-                }`}
-              >
-                <ImageIcon size={18} className={activeTab === 'orderbhojan' ? 'text-white' : 'text-gray-500'} />
-                OrderBhojan Hero
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTabChange('settings')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-300 ${
-                  activeTab === 'settings' 
-                  ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] border border-white/5' 
-                  : 'text-gray-400 hover:bg-white/5 hover:text-white border border-transparent'
-                }`}
-              >
-                <Settings size={18} className={activeTab === 'settings' ? 'text-white' : 'text-gray-500'} /> 
-                Settings
-              </button>
-            </nav>
-          </div>
-        </div>
-
-        <div className="p-6">
-          <div className="flex items-center gap-3 px-4 py-4 rounded-2xl bg-black/40 border border-white/5">
-            <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-gray-700 to-gray-500 flex items-center justify-center text-white text-sm font-bold shadow-inner border border-white/10">
-              {userProfile?.displayName ? userProfile.displayName.charAt(0).toUpperCase() : 'SA'}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-bold text-white truncate">{userProfile?.displayName || 'Super Admin'}</div>
-              <div className="text-[11px] text-gray-500 font-medium truncate">Platform Owner</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-[100dvh] overflow-hidden min-w-0 bg-[#0c0c0c] relative">
-        
-        {/* Subtle Background Glows Removed to prevent VRAM glitches on tablets */}
-
-        {/* Mobile Header */}
-        <header className="md:hidden bg-[#0c0c0c]/80 backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-5 py-4 sticky top-0 z-20 pt-[max(env(safe-area-inset-top),1rem)]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg overflow-hidden flex items-center justify-center bg-black border border-white/10">
-              <img src={logo} alt="BhojanOS" className="w-full h-full object-contain p-0.5" />
-            </div>
-            <span className="text-[17px] font-black tracking-tight text-white">
-              BhojanOS<span className="text-gray-500 font-medium">Admin</span>
-            </span>
-          </div>
-          <button 
-            onClick={() => void loadData({ forceRefreshToken: true })}  
+    <FernlyAppShell
+      workspaceName="BhojanOS"
+      workspaceBadge="Super Admin"
+      logoSrc={logo}
+      navGroups={navGroups}
+      activeNavId={activeTab}
+      onNavigate={(id) => {
+        if (id === 'system-health') {
+          navigate('/admin/system-health');
+          return;
+        }
+        handleTabChange(id as SuperAdminTab);
+      }}
+      theme={theme}
+      onThemeChange={setTheme}
+      accent={accent}
+      search={{
+        value: searchQuery,
+        onChange: setSearchQuery,
+        placeholder: activeTab === 'leads' ? 'Search leads & CRM' : activeTab === 'tenants' ? 'Search kitchens & owners' : 'Search platform',
+      }}
+      notifications={shellNotifications}
+      onNoticeClick={(n) => {
+        const matched = alerts.find((a) => a.id === n.id);
+        if (matched) handleAlertAction(matched);
+      }}
+      sidebarSummary={{
+        title: `${activeTenantsCount} active kitchens`,
+        subtitle: `${pendingKyc?.length ?? 0} pending KYC · ${trialTenantsCount} trials`,
+        progressPct: activationPct,
+        actionLabel: 'Review tenants',
+        onAction: () => handleTabChange('tenants'),
+      }}
+      user={{
+        name: userProfile?.displayName || 'Super Admin',
+        subtitle: currentUser?.email || 'Platform Owner',
+        onProfileClick: () => handleTabChange('settings'),
+        onLogout: () => logout(),
+      }}
+      toolbarActions={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadData({ forceRefreshToken: true })}
             disabled={refreshing || rateLimitUntilMs > Date.now()}
             title={rateLimitUntilMs > Date.now() ? `Cooldown active until ${new Date(rateLimitUntilMs).toLocaleTimeString()}` : 'Sync Data'}
-            className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 text-gray-300 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors border border-white/5"
+            className="fy-ghost fy-focus inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-xs font-semibold sm:h-11 sm:px-4 sm:text-sm disabled:opacity-40"
           >
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            <span className="hidden sm:inline">
+              {rateLimitUntilMs > Date.now() ? `Cooldown (${Math.max(1, Math.ceil((rateLimitUntilMs - Date.now()) / 1000))}s)` : 'Sync'}
+            </span>
           </button>
-        </header>
-
-        {/* Desktop Header */}
-        <header className="hidden md:flex bg-[#0c0c0c]/80 backdrop-blur-xl border-b border-white/5 items-center justify-between px-10 py-5 sticky top-0 z-20">
-          <div className="flex items-center text-sm font-bold gap-3">
-            <span className="text-white capitalize text-lg tracking-tight">{activeTab}</span>
-            <ChevronRight size={16} className="text-gray-600" />
-            <span className="text-gray-500">Dashboard</span>
+          <button
+            type="button"
+            onClick={() => navigate('/?noredirect=true')}
+            title="Storefront"
+            className="fy-focus hidden h-11 w-11 items-center justify-center rounded-full bg-[var(--card)] text-[var(--foreground)] sm:inline-flex"
+          >
+            <Home size={18} />
+          </button>
+        </div>
+      }
+      banner={
+        rateLimitUntilMs > Date.now() ? (
+          <div className="rounded-2xl border border-amber-500/30 bg-[var(--fy-amber-bg)] px-4 py-2.5 text-xs font-semibold text-[var(--fy-amber)]">
+            Rate-limited — cached view preserved until{' '}
+            {new Date(rateLimitUntilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
           </div>
-
-          <div className="flex items-center gap-5">
-            <button 
-              onClick={() => void loadData({ forceRefreshToken: true })}  
-              disabled={refreshing || rateLimitUntilMs > Date.now()}
-              className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold transition-all border border-white/5 shadow-sm group"
-            >
-              <RefreshCw size={14} className={`text-gray-400 group-hover:text-white ${refreshing ? 'animate-spin' : ''}`} />
-              {rateLimitUntilMs > Date.now() ? `Cooldown (${Math.max(1, Math.ceil((rateLimitUntilMs - Date.now()) / 1000))}s)` : 'Sync Data'}
-            </button>
-            {rateLimitUntilMs > Date.now() && (
-              <span className="text-[11px] font-semibold text-amber-300">
-                Rate-limited — cached view preserved until {new Date(rateLimitUntilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-              </span>
-            )}
-            {lastSyncedAt && (
-              <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest hidden lg:inline">
-                Synced {lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </span>
-            )}
-            
-            <div className="h-6 w-px bg-white/10"></div>
-            
-            {/* Minimal Profile Dropdown */}
-            <div className="relative">
-              <button 
-                onClick={() => setProfileOpen(!profileOpen)}
-                className="w-10 h-10 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center text-gray-300 transition-all shadow-sm"
-              >
-                <User size={18} />
-              </button>
-
-              <AnimatePresence>
-                {profileOpen && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setProfileOpen(false)}></div>
-                    <m.div 
-                      initial={{ opacity: 0, y: 10, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 10, scale: 0.96 }}
-                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute right-0 mt-3 w-64 bg-[#1a1a1a] rounded-2xl shadow-[0_20px_60px_-10px_rgba(0,0,0,0.8)] border border-white/10 overflow-hidden z-50 origin-top-right"
-                    >
-                      <div className="p-5 border-b border-white/5 bg-[#222]">
-                        <div className="text-sm font-bold text-white truncate">{currentUser?.email}</div>
-                        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-[0.15em] mt-1.5">Super Admin</div>
-                      </div>
-                      <div className="p-2">
-                        <button 
-                          className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-gray-300 hover:text-white hover:bg-white/5 rounded-xl transition-colors text-left"
-                          onClick={() => { setProfileOpen(false); handleTabChange('settings'); }}
-                        >
-                          <Settings size={16} className="text-gray-500" />
-                          Preferences
-                        </button>
-                        <button 
-                          className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-gray-300 hover:text-white hover:bg-white/5 rounded-xl transition-colors text-left"
-                          onClick={() => navigate('/?noredirect=true')}
-                        >
-                          <Home size={16} className="text-gray-500" />
-                          Back to Storefront
-                        </button>
-                        <div className="h-px bg-white/5 my-2 mx-2"></div>
-                        <button 
-                          onClick={() => logout()}
-                          className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-red-400 hover:text-red-300 hover:bg-red-400/10 rounded-xl transition-colors text-left"
-                        >
-                          <LogOut size={16} />
-                          Sign Out
-                        </button>
-                      </div>
-                    </m.div>
-                  </>
-                )}
-              </AnimatePresence>
-            </div>
-          </div>
-        </header>
-
-        {/* Scrollable Content */}
-        <main className="flex-1 overflow-y-auto p-5 sm:p-10 pb-32 md:pb-10 z-10">
+        ) : undefined
+      }
+    >
+      <div className="mx-auto max-w-[1280px]">
           {loading && tenants.length === 0 ? (
-            <div className="max-w-[1200px] mx-auto space-y-6">
-              <div className="h-10 w-64 rounded-xl bg-white/5 animate-pulse" />
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <div key={i} className="h-28 rounded-3xl bg-[#151515] border border-white/5 animate-pulse" />
+            <div className="space-y-6">
+              <div className="h-10 w-64 rounded-2xl bg-[var(--card)] animate-pulse" />
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-36 rounded-[20px] bg-[var(--card)] animate-pulse" />
                 ))}
               </div>
-              <div className="h-64 rounded-3xl bg-[#151515] border border-white/5 animate-pulse" />
+              <div className="h-64 rounded-[20px] bg-[var(--card)] animate-pulse" />
             </div>
           ) : (
-            <div className="max-w-[1200px] mx-auto">
+            <div>
               {refreshing && (
-                <div className="mb-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold uppercase tracking-widest text-gray-400">
-                  <RefreshCw size={12} className="animate-spin text-orange-400" />
+                <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-[var(--card)] px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-[var(--muted-foreground)] shadow-[var(--fy-shadow)]">
+                  <RefreshCw size={12} className="animate-spin text-[var(--fy-mark)]" />
                   Syncing…
                 </div>
               )}
@@ -844,84 +743,93 @@ export default function BhojanOSSuperAdmin() {
                   initial="hidden" 
                   animate="visible" 
                   variants={{ visible: { transition: { staggerChildren: 0.05 } } }}
-                  className="space-y-8"
+                  className="space-y-6"
                 >
-                  {/* HEADER */}
-                  <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="space-y-2">
-                    <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-                      Command Center
-                    </h1>
-                    <p className="text-gray-400 text-sm sm:text-base font-medium">Platform performance and growth intelligence.</p>
-                    {firebaseProjectId && (
-                      <p className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">
-                        Firebase project: {firebaseProjectId}
-                        {dataSource ? ` · via ${dataSource}` : ''}
-                      </p>
-                    )}
-                    {!loading && tenants.length === 0 && (
-                      <div className="mt-4 p-4 rounded-2xl border border-amber-500/20 bg-amber-500/10 text-amber-200 text-sm">
-                        No tenants in this Firebase project yet. bhojanos-prod is a fresh cutover — historical bhojanos2 data was not migrated automatically.
-                        Use <strong>Tenants → Seed default</strong> for mana-inti, or onboard kitchens from the owner portal.
-                      </div>
-                    )}
-                  </m.div>
+                  <FernlyViewHead
+                    title="Command Center"
+                    sub={`Platform performance and growth intelligence${firebaseProjectId ? ` · ${firebaseProjectId}` : ''}${dataSource ? ` (${dataSource})` : ''}`}
+                    id="fy-h-superadmin"
+                  />
+                  {!loading && tenants.length === 0 && (
+                    <div className="rounded-2xl border border-amber-500/20 bg-[var(--fy-amber-bg)] p-4 text-sm text-[var(--fy-amber)]">
+                      No tenants in this Firebase project yet. bhojanos-prod is a fresh cutover — historical bhojanos2 data was not migrated automatically.
+                      Use <strong>Tenants → Seed default</strong> for mana-inti, or onboard kitchens from the owner portal.
+                    </div>
+                  )}
 
-                  {/* 1. EXECUTIVE OVERVIEW */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-6">
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-white/5 shadow-xl relative overflow-hidden group">
-                      <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-white/5 rounded-xl text-white border border-white/5"><Building2 size={16} /></div>
-                        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">Total Kitchens</div>
-                      </div>
-                      <div className="text-3xl font-black text-white tracking-tighter">{tenants.length}</div>
-                    </m.div>
-                    
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-emerald-500/10 shadow-xl relative overflow-hidden group">
-                      <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-emerald-500/10 rounded-xl text-emerald-400 border border-emerald-500/20"><CheckCircle2 size={16} /></div>
-                        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">Active Tenants</div>
-                      </div>
-                      <div className="text-3xl font-black text-white tracking-tighter">{activeTenantsCount}</div>
-                    </m.div>
-
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-blue-500/10 shadow-xl relative overflow-hidden group">
-                      <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-blue-500/10 rounded-xl text-blue-400 border border-blue-500/20"><Clock size={16} /></div>
-                        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">Trial Accounts</div>
-                      </div>
-                      <div className="text-3xl font-black text-white tracking-tighter">{trialTenantsCount}</div>
-                    </m.div>
-
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-gradient-to-br from-[#151515] to-[#222] p-5 rounded-3xl border border-white/5 shadow-xl relative overflow-hidden group col-span-2 md:col-span-4 lg:col-span-1">
-                      <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-white/5 rounded-xl text-white border border-white/5"><TrendingUp size={16} /></div>
-                        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">Platform MRR</div>
-                      </div>
-                      <div className="text-3xl font-black text-green-400 tracking-tighter">₹{mrr.toLocaleString()}</div>
-                    </m.div>
+                  {/* 1. FERNLY EXECUTIVE KPI GRID */}
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                    <FernlyStatCard
+                      hero
+                      title="Total Kitchens"
+                      value={tenants.length}
+                      note="Registered workspaces"
+                      onOpen={() => handleTabChange('tenants')}
+                    />
+                    <FernlyStatCard
+                      title="Active Tenants"
+                      value={activeTenantsCount}
+                      note={`${activationPct}% activation`}
+                      onOpen={() => handleTabChange('tenants')}
+                    />
+                    <FernlyStatCard
+                      title="Trial Accounts"
+                      value={trialTenantsCount}
+                      note="In onboarding window"
+                      onOpen={() => handleTabChange('beta')}
+                    />
+                    <FernlyStatCard
+                      title="Platform MRR"
+                      value={mrr}
+                      prefix="₹"
+                      note="Active subscriptions"
+                      onOpen={() => handleTabChange('investors')}
+                    />
                   </div>
 
-                  {/* FOUNDER COMMAND METRICS (Priority 7) */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-white/5 shadow-xl relative overflow-hidden">
-                      <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2">First Orders (Beta)</div>
-                      <div className="text-2xl font-black text-white">{firstOrdersCount}</div>
-                    </m.div>
-                    
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-white/5 shadow-xl relative overflow-hidden">
-                      <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2">Avg Trust Score</div>
-                      <div className="text-2xl font-black text-emerald-400">88/100</div>
-                    </m.div>
+                  {/* FERNLY ANALYTICS & PROGRESS ROW */}
+                  <div className="grid gap-4 lg:grid-cols-12">
+                    <div className="lg:col-span-7">
+                      <FernlyBarsChart
+                        title="Platform Footprint"
+                        srSummary="Distribution of registered kitchens, active tenants, trial accounts, pending KYC, and CRM leads."
+                        bars={[
+                          { d: 'Total', full: 'Total Kitchens', v: Math.min(100, Math.max(18, tenants.length * 10)), kind: 'dark', tooltip: `${tenants.length} kitchens` },
+                          { d: 'Active', full: 'Active Tenants', v: Math.min(100, Math.max(18, activeTenantsCount * 10)), kind: 'mid', tooltip: `${activeTenantsCount} active` },
+                          { d: 'Trial', full: 'Trial Accounts', v: Math.min(100, Math.max(18, trialTenantsCount * 12)), kind: 'light', tooltip: `${trialTenantsCount} trials` },
+                          { d: 'KYC', full: 'Pending KYC', v: Math.min(100, Math.max(15, (pendingKyc?.length ?? 0) * 15)), kind: 'plan', tooltip: `${pendingKyc?.length ?? 0} pending KYC` },
+                          { d: 'Leads', full: 'CRM Leads', v: Math.min(100, Math.max(18, leads.length * 6)), kind: 'mid', tooltip: `${leads.length} leads` },
+                          { d: 'Beta', full: 'First Orders', v: Math.min(100, Math.max(15, firstOrdersCount * 12)), kind: 'light', tooltip: `${firstOrdersCount} first orders` },
+                        ]}
+                      />
+                    </div>
+                    <div className="lg:col-span-5">
+                      <FernlyCard className="flex h-full flex-col" label="Kitchen activation progress">
+                        <FernlyCardTitle>Kitchen Activation</FernlyCardTitle>
+                        <FernlyGauge
+                          centerPct={activationPct}
+                          centerLabel="Active Kitchens"
+                          segments={[
+                            { key: 'active', label: 'Active', value: activeTenantsCount, tone: 'primary' },
+                            { key: 'trial', label: 'Trial', value: trialTenantsCount, tone: 'strong' },
+                            { key: 'pending', label: 'Pending', value: Math.max(0, tenants.length - activeTenantsCount - trialTenantsCount), tone: 'pending' },
+                          ]}
+                        />
+                        <ul className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-[13px] text-[var(--muted-foreground)]">
+                          <li className="inline-flex items-center gap-2"><span className="h-3.5 w-3.5 rounded-full bg-[var(--fy-700)]" />Active</li>
+                          <li className="inline-flex items-center gap-2"><span className="h-3.5 w-3.5 rounded-full bg-[var(--fy-strong)]" />Trial</li>
+                          <li className="inline-flex items-center gap-2"><span className="fy-sw-hatch h-3.5 w-3.5 rounded-full" />Pending</li>
+                        </ul>
+                      </FernlyCard>
+                    </div>
+                  </div>
 
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-white/5 shadow-xl relative overflow-hidden">
-                      <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2">Compliance Score</div>
-                      <div className="text-2xl font-black text-blue-400">{Math.round((fssaiVerified / Math.max(1, tenants.length)) * 100)}%</div>
-                    </m.div>
-
-                    <m.div variants={{ hidden: { opacity: 0, y: 15 }, visible: { opacity: 1, y: 0 } }} className="bg-[#151515] p-5 rounded-3xl border border-white/5 shadow-xl relative overflow-hidden">
-                      <div className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2">Open Support Tickets</div>
-                      <div className="text-2xl font-black text-amber-400">12</div>
-                    </m.div>
+                  {/* SECONDARY REAL METRICS */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                    <FernlyStatCard title="First Orders (Beta)" value={firstOrdersCount} note="Live beta orders" />
+                    <FernlyStatCard title="FSSAI Verified" value={Math.round((fssaiVerified / Math.max(1, tenants.length)) * 100)} suffix="%" note="Kitchen compliance" />
+                    <FernlyStatCard title="Pending KYC" value={pendingKyc?.length ?? 0} note="Awaiting verification" onOpen={() => handleTabChange('tenants')} />
+                    <FernlyStatCard title="Sales Leads" value={leads.length} note="CRM pipeline" onOpen={() => handleTabChange('leads')} />
                   </div>
                   {/* PLATFORM ALERTS */}
                   <AnimatePresence>
@@ -1596,6 +1504,22 @@ export default function BhojanOSSuperAdmin() {
                       </div>
                     </div>
 
+                    {/* Appearance Section */}
+                    <div className="p-6 sm:p-10 flex flex-col sm:flex-row gap-8">
+                      <div className="sm:w-1/3">
+                        <h3 className="text-sm font-bold text-[var(--foreground)] mb-1 uppercase tracking-wider">Appearance</h3>
+                        <p className="text-xs font-medium text-[var(--muted-foreground)] leading-relaxed">Theme and accent re-tint the Fernly workspace live.</p>
+                      </div>
+                      <div className="sm:w-2/3">
+                        <FernlyAppearanceControls
+                          theme={theme}
+                          onThemeChange={setTheme}
+                          accent={accent}
+                          onAccentChange={setAccent}
+                        />
+                      </div>
+                    </div>
+
                     {/* Security Section */}
                     <div className="p-6 sm:p-10 flex flex-col sm:flex-row gap-8">
                       <div className="sm:w-1/3">
@@ -1643,33 +1567,7 @@ export default function BhojanOSSuperAdmin() {
               )}
             </div>
           )}
-        </main>
       </div>
-
-      {/* Mobile Premium Bottom Navigation Tab Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom)]">
-        <div className="bg-[#0c0c0c]/85 backdrop-blur-2xl border-t border-white/10 px-1 pt-2 pb-1 shadow-[0_-10px_40px_rgba(0,0,0,0.5)] overflow-x-auto">
-          <div className="flex items-center gap-0.5 min-w-max px-1">
-          {TABS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleTabChange(item.id as SuperAdminTab)}
-              className="flex flex-col items-center gap-1 p-2 min-w-[56px]"
-            >
-              <div className={`p-1.5 rounded-full transition-all duration-300 ${activeTab === item.id ? 'bg-white/10 text-white' : 'text-gray-500'}`}>
-                <item.icon size={18} strokeWidth={activeTab === item.id ? 2.5 : 2} />
-              </div>
-              <span className={`text-[9px] font-bold tracking-wider uppercase transition-colors duration-300 whitespace-nowrap ${activeTab === item.id ? 'text-white' : 'text-gray-500'}`}>
-                {item.label}
-              </span>
-            </button>
-          ))}
-          </div>
-        </div>
-      </div>
-
-      </div>
-    </MotionConfig>
+    </FernlyAppShell>
   );
 }

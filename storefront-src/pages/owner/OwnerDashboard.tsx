@@ -8,6 +8,11 @@ import {
   BrainCircuit, BarChart3, LineChart, Zap, ChevronRight, Clock, Box, ShoppingBag,
   X, Rocket
 } from 'lucide-react';
+import {
+  FernlyMagneticButton,
+  FernlyStatCard,
+  FernlyViewHead,
+} from '../../components/ui/fernly-shell';
 import { m } from 'framer-motion';
 import { logIncident } from '../../lib/monitoring';
 import toast from 'react-hot-toast';
@@ -383,7 +388,49 @@ const OwnerDashboard = () => {
     : [];
 
   return (
-    <div className="text-white space-y-6">
+    <div className="space-y-6 text-[var(--foreground)]">
+      <FernlyViewHead
+        title={tenantInfo?.name || 'Owner Dashboard'}
+        sub="Live kitchen operations, orders, revenue, and storefront health."
+        id="fy-h-owner-dashboard"
+      >
+        <FernlyMagneticButton className="fy-primary" onClick={() => navigate('/owner/orders')}>
+          View Orders
+        </FernlyMagneticButton>
+        <FernlyMagneticButton className="fy-ghost" onClick={() => navigate('/owner/menu')}>
+          Manage Menu
+        </FernlyMagneticButton>
+      </FernlyViewHead>
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <FernlyStatCard
+          hero
+          title="Today's Revenue"
+          value={Math.round(orderMetrics.todayRevenue || 0)}
+          prefix="₹"
+          note={`${ordersToday} orders today`}
+          onOpen={() => navigate('/owner/orders')}
+        />
+        <FernlyStatCard
+          title="Total Revenue"
+          value={Math.round(analytics?.totalRevenue ?? orderMetrics.totalRevenue ?? 0)}
+          prefix="₹"
+          note={`${analytics?.totalOrders ?? orderMetrics.totalOrders ?? 0} total orders`}
+          onOpen={() => navigate('/owner/operations')}
+        />
+        <FernlyStatCard
+          title="Menu Items"
+          value={ownerMenuCount}
+          note={storeLive ? 'Storefront live' : 'Draft mode'}
+          onOpen={() => navigate('/owner/menu')}
+        />
+        <FernlyStatCard
+          title="Attention Items"
+          value={urgentCount}
+          note={urgentCount === 0 ? 'All clear' : 'Requires review'}
+          onOpen={() => navigate('/owner/notifications')}
+        />
+      </div>
 
       <DashboardStatusBar
         storeLive={storeLive}
