@@ -176,7 +176,7 @@ const OwnerRegister = () => {
 
   if (authLoading || profileLoading || provisioning || linkingStore) {
     return (
-      <div className="min-h-[100dvh] bg-[#0a0a0a] flex flex-col items-center justify-center gap-3 px-6">
+      <div className="fy-root fy-dark min-h-[100dvh] bg-[#0a0a0a] flex flex-col items-center justify-center gap-3 px-6">
         <Loader2 className="w-10 h-10 animate-spin text-[#FF6B00]" />
         <p className="text-sm text-white/60 text-center">
           {provisioning ? 'Setting up your kitchen…' : linkingStore ? 'Linking your existing store…' : 'Loading…'}
@@ -285,7 +285,7 @@ const OwnerRegister = () => {
   };
 
   return (
-    <div className="min-h-[100dvh] overflow-y-auto bg-[#0a0a0a] px-4 py-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col">
+    <div className="fy-root fy-dark min-h-[100dvh] overflow-y-auto bg-[#0a0a0a] px-4 py-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col">
       <div className="w-full max-w-md mx-auto flex-1 flex flex-col justify-center">
         <Link
           to={EnvironmentConfig.getMarketingHomePath()}
