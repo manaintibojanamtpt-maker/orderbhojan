@@ -1,6 +1,7 @@
 /* Fernly visual language adapted for BhojanOS operations UI.
  * Tokens and signature surfaces follow the supplied Fernly source.
- * The source's public demo usage sets accent to #1d7347.
+ * The supplied excerpt omits its configured accent value; this implementation
+ * uses a Fernly green accent, overridable with --fy-a on .fy-root.
  */
 .fy-root {
   --fy-a: #1d7347;
@@ -66,6 +67,31 @@
   --fy-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 14px 30px -16px rgb(0 0 0 / .7);
   --fy-pop: 0 0 0 1px var(--border), 0 24px 60px -20px rgb(0 0 0 / .8);
   color-scheme: dark;
+}
+html[data-theme="light"] .fy-root.fy-dark,
+html.theme-light .fy-root.fy-dark {
+  --background: #e9ebe9;
+  --muted: #f5f6f5;
+  --card: #fdfdfc;
+  --card-foreground: #131a15;
+  --foreground: #131a15;
+  --muted-foreground: #646d67;
+  --border: #e3e7e4;
+  --fy-faint: #6c756f;
+  --fy-hatch: #8d9a92;
+  --fy-text: var(--fy-800);
+  --fy-mark: var(--fy-700);
+  --fy-strong: var(--fy-950);
+  --fy-line: var(--fy-950);
+  --fy-soft: var(--fy-100);
+  --fy-mark-bg: #cdeedb;
+  --fy-amber: #b06d0a;
+  --fy-amber-bg: #fdf3e2;
+  --fy-rose: #c23b3b;
+  --fy-rose-bg: #fdeceb;
+  --fy-shadow: 0 1px 2px rgb(19 26 21 / .04), 0 8px 24px -12px rgb(19 26 21 / .10);
+  --fy-pop: 0 0 0 1px var(--border), 0 24px 60px -20px rgb(19 26 21 / .35);
+  color-scheme: light;
 }
 .fy-root, .fy-root *, .fy-root *::before, .fy-root *::after { box-sizing: border-box; }
 .fy-root :focus-visible {
