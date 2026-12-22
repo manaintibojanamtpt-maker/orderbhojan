@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTheme } from '../context/ThemeContext';
 import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   Building2, Users, Activity, Settings, Search, Filter, 
@@ -77,6 +78,7 @@ type PlatformAlert = {
 };
 
 export default function BhojanOSSuperAdmin() {
+  const { theme } = useTheme();
   const navigate = useNavigate();
   const cached = typeof window !== 'undefined' ? readSuperadminCache() : null;
   const [activeTab, setActiveTab] = useState<SuperAdminTab>('overview');
@@ -550,7 +552,7 @@ export default function BhojanOSSuperAdmin() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="fy-root fy-dark min-h-[100dvh] bg-[#0c0c0c] text-white flex flex-col md:flex-row relative font-sans selection:bg-white/20 selection:text-white">
+      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-[100dvh] bg-[#0c0c0c] text-white flex flex-col md:flex-row relative font-sans selection:bg-white/20 selection:text-white`}>
       
       {/* Desktop Sidebar (Premium Dark) */}
       <div className="hidden md:flex flex-col w-[280px] bg-[#111111] border-r border-white/5 shrink-0 h-[100dvh] sticky top-0">
