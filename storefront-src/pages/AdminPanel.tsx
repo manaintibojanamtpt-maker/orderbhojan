@@ -2741,7 +2741,8 @@ export default function AdminPanel() {
       </div>
     </div>
   </div>
-);
+    </MotionConfig>
+  );
 }
 
 function SidebarLink({ icon, label, active, onClick, badge }: { icon: React.ReactNode, label: string, active: boolean, onClick: () => void, badge?: number }) {
