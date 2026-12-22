@@ -74,14 +74,14 @@ const AdminLogin: React.FC = () => {
 
   if (authLoading || (currentUser && profileLoading && !userProfile)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-dark-bg">
+      <div className="fy-root fy-dark min-h-screen flex items-center justify-center bg-gray-50 dark:bg-dark-bg">
         <Loader2 className="animate-spin text-red-600" size={48} />
       </div>
     );
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-gray-50 dark:bg-dark-bg p-6 flex flex-col">
+    <div className="fy-root fy-dark h-full overflow-y-auto bg-gray-50 dark:bg-dark-bg p-6 flex flex-col">
       <div className="flex-1 flex flex-col items-center justify-center w-full py-8">
       <div className="max-w-md w-full">
         <div className="text-center mb-10">
