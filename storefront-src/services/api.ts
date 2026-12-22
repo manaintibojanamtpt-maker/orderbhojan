@@ -981,10 +981,15 @@ export type SuperadminPlatformPayload = {
 /** Load tenants + leads + releases + metrics via Render API (Admin SDK) — reliable on bhojanos-prod cutover. */
 export const fetchSuperadminPlatformData = async (options?: {
   forceRefreshToken?: boolean;
+  signal?: AbortSignal;
 }): Promise<SuperadminPlatformPayload> => {
   const payload = await platformSuperadminFetch(
-    `/api/platform/superadmin-data?_=${Date.now()}`,
-    { cache: 'no-store', forceRefreshToken: options?.forceRefreshToken },
+    '/api/platform/superadmin-data',
+    {
+      cache: 'no-store',
+      forceRefreshToken: options?.forceRefreshToken,
+      signal: options?.signal,
+    },
   );
 
   const metrics = payload.metrics as PlatformSuperadminMetrics | undefined;
@@ -1065,38 +1070,62 @@ export const updateLeadStage = async (leadId: string, stage: string) => {
 
 async function platformSuperadminFetch(
   path: string,
-  init?: RequestInit & { forceRefreshToken?: boolean },
+  init?: RequestInit & { forceRefreshToken?: boolean; cacheTtlMs?: number; bypassCache?: boolean },
 ) {
-  const { auth } = await import('../firebase');
-  const user = auth.currentUser;
-  if (!user) throw new Error('You must be signed in.');
+  const {
+    handlePlatformHttpFailure,
+    runSingleFlightPlatformGet,
+  } = await import('../lib/platformRequestLifecycle');
+  const { forceRefreshToken, cacheTtlMs, bypassCache, ...fetchInit } = init ?? {};
+  const method = (fetchInit.method || 'GET').toUpperCase();
 
-  const { forceRefreshToken, ...fetchInit } = init ?? {};
-  // Avoid forced token refresh on every poll — only bust cache when explicitly requested.
-  const token = await user.getIdToken(Boolean(forceRefreshToken));
-  const apiBase =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'bhojanos.com' || window.location.hostname === 'www.bhojanos.com')
-      ? window.location.origin
-      : API_BASE_URL;
+  const execute = async () => {
+    const { auth } = await import('../firebase');
+    const user = auth.currentUser;
+    if (!user) throw new Error('You must be signed in.');
 
-  const res = await fetch(`${apiBase}${path}`, {
-    cache: 'no-store',
-    ...fetchInit,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      'Cache-Control': 'no-cache',
-      Pragma: 'no-cache',
-      ...(fetchInit.headers ?? {}),
-    },
-  });
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok || payload.success === false) {
-    throw new Error(payload.error || 'Platform request failed');
+    // Avoid forced token refresh on every poll — only bust cache when explicitly requested.
+    const token = await user.getIdToken(Boolean(forceRefreshToken));
+    const apiBase =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'bhojanos.com' || window.location.hostname === 'www.bhojanos.com')
+        ? window.location.origin
+        : API_BASE_URL;
+
+    const res = await fetch(`${apiBase}${path}`, {
+      cache: 'no-store',
+      ...fetchInit,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+        ...(fetchInit.headers ?? {}),
+      },
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload.success === false) {
+      handlePlatformHttpFailure(res, payload, 'Platform request failed');
+    }
+    return payload;
+  };
+
+  if (method === 'GET') {
+    return runSingleFlightPlatformGet(path, execute, { cacheTtlMs, bypassCache });
   }
-  return payload;
+  return execute();
 }
+
+export const fetchOwnerRegistry = async (options?: {
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}) => {
+  return platformSuperadminFetch('/api/platform/owner-registry', {
+    cacheTtlMs: 30_000,
+    bypassCache: options?.forceRefresh,
+    signal: options?.signal,
+  });
+};
 
 export const fetchPendingKyc = async (): Promise<PendingKycTenant[]> => {
   const payload = await platformSuperadminFetch('/api/platform/kyc/pending');

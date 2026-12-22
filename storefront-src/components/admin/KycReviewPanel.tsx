@@ -1,9 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Shield, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fetchPendingKyc, reviewTenantKyc, type PendingKycTenant } from '../../services/api';
+import { PlatformApiError } from '../../lib/platformRequestLifecycle';
 
-function derivePendingFromTenants(tenants: any[] | undefined): PendingKycTenant[] {
+interface TenantKycSeed {
+  id?: unknown;
+  slug?: unknown;
+  name?: unknown;
+  status?: unknown;
+  kyc?: PendingKycTenant['kyc'];
+  fssai?: PendingKycTenant['fssai'];
+  updatedAt?: unknown;
+}
+
+function derivePendingFromTenants(tenants: TenantKycSeed[] | undefined): PendingKycTenant[] {
   if (!Array.isArray(tenants) || tenants.length === 0) return [];
   return tenants
     .filter(
@@ -17,7 +28,7 @@ function derivePendingFromTenants(tenants: any[] | undefined): PendingKycTenant[
       status: String(t.status ?? ''),
       kyc: t.kyc ?? {},
       fssai: t.fssai,
-      updatedAt: t.updatedAt,
+      updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : undefined,
     }));
 }
 
@@ -27,55 +38,69 @@ export function KycReviewPanel({
   seedTenants,
 }: {
   refreshToken?: number;
-  /** Prefer server-bundled pending KYC from superadmin-data (avoids second scan). */
+  /** Prefer server-bundled pending KYC from superadmin-data (including [] when loaded empty). */
   initialPending?: PendingKycTenant[];
   /** Fallback derive from already-loaded tenants while network refresh runs. */
-  seedTenants?: any[];
+  seedTenants?: TenantKycSeed[];
 }) {
-  const seeded =
-    (initialPending && initialPending.length > 0
-      ? initialPending
-      : derivePendingFromTenants(seedTenants)) ?? [];
-  const [pending, setPending] = useState<PendingKycTenant[]>(seeded);
-  const [loading, setLoading] = useState(seeded.length === 0);
+  const hasCombinedKyc = Array.isArray(initialPending);
+  const [fetchedPending, setFetchedPending] = useState<PendingKycTenant[] | null>(null);
+  const [reviewedIds, setReviewedIds] = useState<Record<string, boolean>>({});
+  const [fetching, setFetching] = useState(false);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
 
+  const seeded = hasCombinedKyc
+    ? initialPending
+    : derivePendingFromTenants(seedTenants);
+  const pending = (hasCombinedKyc ? initialPending : (fetchedPending ?? seeded)).filter(
+    (row) => !reviewedIds[row.tenantId],
+  );
+  const loading = fetching && pending.length === 0;
+
+  const pendingCount = pending.length;
+  const pendingCountRef = useRef(pendingCount);
+  useEffect(() => {
+    pendingCountRef.current = pendingCount;
+  }, [pendingCount]);
+
   const loadPending = useCallback(async (options?: { silent?: boolean }) => {
-    if (!options?.silent && pending.length === 0) {
-      setLoading(true);
+    if (!options?.silent && pendingCountRef.current === 0) {
+      setFetching(true);
     }
     try {
       const rows = await fetchPendingKyc();
-      setPending(rows);
+      setFetchedPending(rows);
+      setReviewedIds({});
     } catch (error) {
       console.error('Failed to load pending KYC', error);
-      if (pending.length === 0) {
+      if (error instanceof PlatformApiError && error.isRateLimit) {
+        toast.error(error.message, { id: 'superadmin-rate-limit' });
+      } else if (pendingCountRef.current === 0) {
         toast.error(error instanceof Error ? error.message : 'Failed to load KYC queue');
       }
     } finally {
-      setLoading(false);
+      setFetching(false);
     }
-  }, [pending.length]);
+  }, []);
 
   useEffect(() => {
-    if (initialPending && initialPending.length > 0) {
-      setPending(initialPending);
-      setLoading(false);
+    if (Array.isArray(initialPending)) {
       return;
     }
+    let cancelled = false;
     const derived = derivePendingFromTenants(seedTenants);
-    if (derived.length > 0) {
-      setPending(derived);
-      setLoading(false);
-      // Soft refresh in background — no spinner flash.
-      void loadPending({ silent: true });
-      return;
-    }
-    void loadPending();
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadPending({ silent: derived.length > 0 });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
     // seedTenants / initialPending intentionally keyed by refreshToken from parent sync.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadPending, refreshToken]);
+  }, [initialPending, loadPending, refreshToken]);
 
   const handleReview = async (tenantId: string, action: 'approve' | 'reject') => {
     if (action === 'reject' && !rejectReason[tenantId]?.trim()) {
@@ -91,7 +116,10 @@ export function KycReviewPanel({
         reason: action === 'reject' ? rejectReason[tenantId]?.trim() : undefined,
       });
       toast.success(action === 'approve' ? 'KYC approved — merchant can go live' : 'KYC rejected');
-      setPending((current) => current.filter((row) => row.tenantId !== tenantId));
+      setReviewedIds((prev) => ({ ...prev, [tenantId]: true }));
+      setFetchedPending((current) =>
+        current ? current.filter((row) => row.tenantId !== tenantId) : current,
+      );
     } catch (error) {
       console.error('KYC review failed', error);
       toast.error(error instanceof Error ? error.message : 'Failed to update KYC');

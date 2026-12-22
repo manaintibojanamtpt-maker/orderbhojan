@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../context/ThemeContext';
 import { m, AnimatePresence, MotionConfig } from 'framer-motion';
@@ -34,6 +34,11 @@ import {
   writeSuperadminCache,
   patchSuperadminTenants,
 } from '../lib/platformSuperadminCache';
+import {
+  getOwnerApiPausedUntilMs,
+  isOwnerApiPaused,
+} from '../lib/ownerApiRateLimit';
+import { PlatformApiError } from '../lib/platformRequestLifecycle';
 import type { ReleaseNote } from '../types';
 
 const ReleaseCenter = lazy(() =>
@@ -85,7 +90,12 @@ export default function BhojanOSSuperAdmin() {
   const [tenants, setTenants] = useState<any[]>(() => cached?.tenants ?? []);
   const [leads, setLeads] = useState<any[]>([]);
   const [releases, setReleases] = useState<ReleaseNote[]>([]);
-  const [pendingKyc, setPendingKyc] = useState<PendingKycTenant[]>([]);
+  const [pendingKyc, setPendingKyc] = useState<PendingKycTenant[] | undefined>(undefined);
+  const [rateLimitUntilMs, setRateLimitUntilMs] = useState<number>(() =>
+    typeof window !== 'undefined' && isOwnerApiPaused() ? getOwnerApiPausedUntilMs() : 0,
+  );
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
+  const lastManualRefreshAtRef = useRef<number>(0);
   const [platformMetrics, setPlatformMetrics] = useState<PlatformSuperadminMetrics>(() =>
     computePlatformSuperadminMetrics(cached?.tenants ?? []),
   );
@@ -122,83 +132,127 @@ export default function BhojanOSSuperAdmin() {
   }, []);
 
   const loadData = async (options?: { silent?: boolean; forceRefreshToken?: boolean }) => {
-    const hasCache = tenants.length > 0;
-    if (!hasCache && !options?.silent) {
-      setLoading(true);
-    } else {
-      setRefreshing(true);
+    if (loadInFlightRef.current) {
+      return loadInFlightRef.current;
     }
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error('Platform data load timed out. Retrying via server API…')), 15_000);
-      });
+    if (isOwnerApiPaused()) {
+      const until = getOwnerApiPausedUntilMs();
+      setRateLimitUntilMs(until);
+      const waitSec = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+      if (!options?.silent) {
+        toast.error(`Rate limit active — next refresh available in ${waitSec}s`, {
+          id: 'superadmin-rate-limit',
+        });
+      }
+      return;
+    }
+    if (options?.forceRefreshToken) {
+      const now = Date.now();
+      if (now - lastManualRefreshAtRef.current < 2_000) return;
+      lastManualRefreshAtRef.current = now;
+    }
 
-      let tenantsData: any[] = [];
-      let leadsData: any[] = [];
-      let releasesData: ReleaseNote[] = [];
-      let pendingKycData: PendingKycTenant[] = [];
-
+    const run = (async () => {
+      const hasCache = tenants.length > 0;
+      if (!hasCache && !options?.silent) {
+        setLoading(true);
+      } else {
+        setRefreshing(true);
+      }
+      const controller = new AbortController();
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
-        const serverPayload = await Promise.race([
-          fetchSuperadminPlatformData({ forceRefreshToken: options?.forceRefreshToken }),
-          timeoutPromise,
-        ]);
-        tenantsData = serverPayload.tenants;
-        leadsData = serverPayload.leads;
-        releasesData = serverPayload.releases;
-        pendingKycData = serverPayload.pendingKyc ?? [];
-        setPlatformMetrics(serverPayload.metrics);
-        setDataSource('server');
-        setFirebaseProjectId(serverPayload.projectId ?? null);
-        writeSuperadminCache({
-          tenants: tenantsData,
-          firebaseProjectId: serverPayload.projectId ?? null,
-          dataSource: 'server',
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => {
+            controller.abort();
+            reject(new Error('Platform data load timed out.'));
+          }, 15_000);
         });
-      } catch (serverError) {
-        console.warn('Superadmin server fetch failed, falling back to Firestore client', serverError);
-        const [tenantResult, leadResult] = await Promise.allSettled([
-          fetchAllTenants(),
-          fetchOnboardingLeads(),
-        ]);
-        tenantsData = tenantResult.status === 'fulfilled' ? tenantResult.value : [];
-        leadsData = leadResult.status === 'fulfilled' ? leadResult.value : [];
-        if (tenantResult.status === 'rejected') {
-          console.warn('fetchAllTenants failed', tenantResult.reason);
-        }
-        if (leadResult.status === 'rejected') {
-          console.warn('fetchOnboardingLeads failed', leadResult.reason);
-        }
-        setPlatformMetrics(computePlatformSuperadminMetrics(tenantsData));
-        setDataSource('client');
-        writeSuperadminCache({
-          tenants: tenantsData,
-          firebaseProjectId,
-          dataSource: 'client',
-        });
-      }
 
-      if (timeoutId) clearTimeout(timeoutId);
-      setTenants(tenantsData);
-      setLeads(leadsData);
-      setReleases(releasesData);
-      setPendingKyc(pendingKycData);
-      setSyncGeneration((current) => current + 1);
-      setLastSyncedAt(new Date());
-      if (hasCache && !options?.silent) {
-        toast.success('Platform data synced from production');
+        let tenantsData: any[] = [];
+        let leadsData: any[] = [];
+        let releasesData: ReleaseNote[] = [];
+        let pendingKycData: PendingKycTenant[] | undefined = undefined;
+
+        try {
+          const serverPayload = await Promise.race([
+            fetchSuperadminPlatformData({
+              forceRefreshToken: options?.forceRefreshToken,
+              signal: controller.signal,
+            }),
+            timeoutPromise,
+          ]);
+          tenantsData = serverPayload.tenants;
+          leadsData = serverPayload.leads;
+          releasesData = serverPayload.releases;
+          pendingKycData = serverPayload.pendingKyc;
+          setRateLimitUntilMs(0);
+          setPlatformMetrics(serverPayload.metrics);
+          setDataSource('server');
+          setFirebaseProjectId(serverPayload.projectId ?? null);
+          writeSuperadminCache({
+            tenants: tenantsData,
+            firebaseProjectId: serverPayload.projectId ?? null,
+            dataSource: 'server',
+          });
+        } catch (serverError) {
+          if (serverError instanceof PlatformApiError && (serverError.isRateLimit || serverError.isAuthError)) {
+            if (serverError.isRateLimit) {
+              const until = getOwnerApiPausedUntilMs();
+              setRateLimitUntilMs(until);
+              toast.error(serverError.message, { id: 'superadmin-rate-limit' });
+            } else {
+              toast.error(serverError.message, { id: 'superadmin-auth-error' });
+            }
+            return;
+          }
+          console.warn('Superadmin server fetch failed, falling back to Firestore client', serverError);
+          const [tenantResult, leadResult] = await Promise.allSettled([
+            fetchAllTenants(),
+            fetchOnboardingLeads(),
+          ]);
+          tenantsData = tenantResult.status === 'fulfilled' ? tenantResult.value : [];
+          leadsData = leadResult.status === 'fulfilled' ? leadResult.value : [];
+          if (tenantResult.status === 'rejected') {
+            console.warn('fetchAllTenants failed', tenantResult.reason);
+          }
+          if (leadResult.status === 'rejected') {
+            console.warn('fetchOnboardingLeads failed', leadResult.reason);
+          }
+          setPlatformMetrics(computePlatformSuperadminMetrics(tenantsData));
+          setDataSource('client');
+          writeSuperadminCache({
+            tenants: tenantsData,
+            firebaseProjectId,
+            dataSource: 'client',
+          });
+        }
+
+        if (timeoutId) clearTimeout(timeoutId);
+        setTenants(tenantsData);
+        setLeads(leadsData);
+        setReleases(releasesData);
+        setPendingKyc(pendingKycData);
+        setSyncGeneration((current) => current + 1);
+        setLastSyncedAt(new Date());
+        if (hasCache && !options?.silent) {
+          toast.success('Platform data synced from production');
+        }
+      } catch (error: any) {
+        console.error('Failed to load SuperAdmin data', error);
+        if (!hasCache) {
+          toast.error(error.message || 'Failed to load platform data');
+        }
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        setLoading(false);
+        setRefreshing(false);
+        loadInFlightRef.current = null;
       }
-    } catch (error: any) {
-      console.error("Failed to load SuperAdmin data", error);
-      if (!hasCache) {
-        toast.error(error.message || "Failed to load platform data");
-      }
-    } finally {
-      if (timeoutId) clearTimeout(timeoutId);
-      setLoading(false);
-      setRefreshing(false);
-    }
+    })();
+
+    loadInFlightRef.current = run;
+    return run;
   };
 
   const handleUpdateTenantStatus = async (tenantId: string, status: string, storeStatus?: string) => {
@@ -669,8 +723,9 @@ export default function BhojanOSSuperAdmin() {
           </div>
           <button 
             onClick={() => void loadData({ forceRefreshToken: true })}  
-
-            className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 text-gray-300 hover:bg-white/10 transition-colors border border-white/5"
+            disabled={refreshing || rateLimitUntilMs > Date.now()}
+            title={rateLimitUntilMs > Date.now() ? `Cooldown active until ${new Date(rateLimitUntilMs).toLocaleTimeString()}` : 'Sync Data'}
+            className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 text-gray-300 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors border border-white/5"
           >
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
           </button>
@@ -687,12 +742,17 @@ export default function BhojanOSSuperAdmin() {
           <div className="flex items-center gap-5">
             <button 
               onClick={() => void loadData({ forceRefreshToken: true })}  
-
-              className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 text-white rounded-xl text-sm font-bold transition-all border border-white/5 shadow-sm group"
+              disabled={refreshing || rateLimitUntilMs > Date.now()}
+              className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold transition-all border border-white/5 shadow-sm group"
             >
               <RefreshCw size={14} className={`text-gray-400 group-hover:text-white ${refreshing ? 'animate-spin' : ''}`} />
-              Sync Data
+              {rateLimitUntilMs > Date.now() ? `Cooldown (${Math.max(1, Math.ceil((rateLimitUntilMs - Date.now()) / 1000))}s)` : 'Sync Data'}
             </button>
+            {rateLimitUntilMs > Date.now() && (
+              <span className="text-[11px] font-semibold text-amber-300">
+                Rate-limited — cached view preserved until {new Date(rateLimitUntilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </span>
+            )}
             {lastSyncedAt && (
               <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest hidden lg:inline">
                 Synced {lastSyncedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
