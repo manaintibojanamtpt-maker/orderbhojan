@@ -77,7 +77,7 @@ const BhojanOSSuperAdminLogin: React.FC = () => {
 
   if (authLoading || (currentUser && profileLoading && !userProfile)) {
     return (
-      <div className="min-h-[100dvh] min-h-[100svh] bg-[#030303] flex items-center justify-center pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="fy-root fy-dark min-h-[100dvh] min-h-[100svh] bg-[#030303] flex items-center justify-center pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <Loader2 className="animate-spin text-red-500" size={40} />
       </div>
     );
@@ -85,7 +85,7 @@ const BhojanOSSuperAdminLogin: React.FC = () => {
 
   return (
     <div
-      className="h-[100dvh] h-[100svh] bg-[#030303] text-white relative overflow-x-hidden overflow-y-auto overscroll-y-contain
+      className="fy-root fy-dark h-[100dvh] h-[100svh] bg-[#030303] text-white relative overflow-x-hidden overflow-y-auto overscroll-y-contain
         pl-[max(1rem,env(safe-area-inset-left))]
         pr-[max(1rem,env(safe-area-inset-right))]
         pt-[max(0.75rem,env(safe-area-inset-top))]
