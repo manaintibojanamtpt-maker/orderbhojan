@@ -174,6 +174,9 @@ export const fyRowV: Variants = {
 
 export const FERNLY_SHELL_STYLE = `
 .fy-root{
+  --fy-safe-top:env(safe-area-inset-top,0px);--fy-safe-right:env(safe-area-inset-right,0px);
+  --fy-safe-bottom:env(safe-area-inset-bottom,0px);--fy-safe-left:env(safe-area-inset-left,0px);
+  width:100%;min-width:0;min-height:100vh;min-height:100svh;min-height:100dvh;overflow-x:clip;
   --fy-950:color-mix(in srgb,var(--fy-a) 46%,#000);--fy-800:color-mix(in srgb,var(--fy-a) 76%,#000);
   --fy-700:var(--fy-a);--fy-600:color-mix(in oklab,var(--fy-a) 86%,#fff);
   --fy-400:color-mix(in oklab,var(--fy-a) 60%,#fff);--fy-100:color-mix(in oklab,var(--fy-a) 13%,#fff);
@@ -243,6 +246,15 @@ export const FERNLY_SHELL_STYLE = `
 .fy-set{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-items:start}
 @media (min-width:768px){.fy-set{gap:16px;grid-template-columns:220px minmax(0,1fr)}}
 @media (min-width:1280px){.fy-set{grid-template-columns:260px minmax(0,1fr);max-width:1080px}}
+.fy-edge-top{padding-top:var(--fy-safe-top)}
+.fy-edge-right{padding-right:var(--fy-safe-right)}
+.fy-edge-bottom{padding-bottom:var(--fy-safe-bottom)}
+.fy-edge-left{padding-left:var(--fy-safe-left)}
+.fy-app-viewport{width:100%;min-width:0;min-height:100vh;min-height:100svh;min-height:100dvh;display:flex}
+@media (min-width:1024px){.fy-app-viewport{height:100vh;height:100svh;height:100dvh;min-height:0;overflow:hidden}}
+.fy-metric-grid{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:clamp(0.625rem,1.4vw,1rem)}
+@media (min-width:360px){.fy-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1024px){.fy-metric-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .fy-heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,minmax(0,1fr));grid-template-columns:repeat(20,minmax(0,1fr));gap:3px}
 @media (prefers-reduced-motion:reduce){.fy-root *,.fy-root *::before,.fy-root *::after{transition-duration:.01ms!important;animation:none!important}}
 `;
@@ -625,9 +637,11 @@ export function FernlyBarsChart({
       if (!c || !b || !t) return;
       const cr = c.getBoundingClientRect();
       const br = b.getBoundingClientRect();
+      const rawX = br.left + br.width / 2 - cr.left - t.offsetWidth / 2;
+      const rawY = br.top - cr.top - t.offsetHeight - 12;
       setPos({
-        x: br.left + br.width / 2 - cr.left - t.offsetWidth / 2,
-        y: br.top - cr.top - t.offsetHeight - 12,
+        x: Math.max(8, Math.min(rawX, Math.max(8, cr.width - t.offsetWidth - 8))),
+        y: Math.max(8, rawY),
       });
     };
     place();
@@ -1231,17 +1245,33 @@ export function FernlyDialog({
   const id = useId();
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open, onClose]);
 
   return (
     <AnimatePresence>
       {open ? (
-        <motion.div className="fixed inset-0 z-[60] grid place-items-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+        <motion.div
+          className="fixed inset-0 z-[60] flex items-end justify-center sm:grid sm:place-items-center"
+          style={{
+            paddingTop: "max(0.75rem, var(--fy-safe-top))",
+            paddingRight: "max(0.75rem, var(--fy-safe-right))",
+            paddingBottom: "max(0.75rem, var(--fy-safe-bottom))",
+            paddingLeft: "max(0.75rem, var(--fy-safe-left))",
+          }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+        >
           <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-[rgb(13_24_17/0.4)] backdrop-blur-[3px]" onClick={onClose} />
           <motion.div
             role="dialog"
@@ -1251,7 +1281,7 @@ export function FernlyDialog({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }}
             transition={{ duration: 0.3, ease: E_OUT }}
-            className={`relative grid w-full ${maxWidthClass} gap-4 rounded-[22px] bg-[var(--card)] p-6 text-[var(--foreground)] shadow-[0_30px_80px_-20px_rgb(19_26_21/0.45)]`}
+            className={`fy-scroll relative grid w-full ${maxWidthClass} max-h-[calc(100dvh-1.5rem-var(--fy-safe-top)-var(--fy-safe-bottom))] gap-4 overflow-y-auto overscroll-contain rounded-[22px] bg-[var(--card)] p-4 text-[var(--foreground)] shadow-[0_30px_80px_-20px_rgb(19_26_21/0.45)] sm:p-6`}
           >
             <div className="flex items-center justify-between gap-3">
               <h2 id={id} className="text-[20px] font-semibold tracking-[-0.03em] sm:text-[22px]">
@@ -1386,7 +1416,7 @@ function ShellSidebar({
       initial={{ opacity: 0, x: -20 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.55, ease: E_OUT }}
-      className="fy-scroll hidden h-full w-[228px] flex-none flex-col overflow-y-auto overscroll-contain rounded-[26px] bg-[var(--muted)] pb-[18px] pt-[22px] lg:flex xl:w-[256px]"
+      className="fy-scroll hidden h-full w-[216px] flex-none flex-col overflow-y-auto overscroll-contain rounded-[26px] bg-[var(--muted)] pb-[18px] pt-[22px] lg:flex xl:w-[252px]"
     >
       <div className="flex items-center gap-3 px-[24px]">
         {logoSrc ? (
@@ -1568,7 +1598,7 @@ function ShellTabBar({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.98, transition: { duration: 0.16 } }}
             transition={{ type: "spring", bounce: 0, duration: 0.45 }}
-            className="fy-scroll fixed inset-x-4 bottom-[calc(88px+env(safe-area-inset-bottom))] z-[41] mx-auto max-h-[68dvh] max-w-[380px] origin-bottom-right overflow-y-auto rounded-[22px] bg-[var(--card)] p-2.5 shadow-[var(--fy-pop)]"
+            className="fy-scroll fixed inset-x-3 bottom-[calc(84px+var(--fy-safe-bottom))] z-[41] mx-auto max-h-[calc(68dvh-var(--fy-safe-bottom))] max-w-[460px] origin-bottom-right overflow-y-auto rounded-[22px] bg-[var(--card)] p-2.5 shadow-[var(--fy-pop)] sm:inset-x-4"
           >
             <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
               <p className="text-[15px] font-semibold">Navigation</p>
@@ -1633,8 +1663,15 @@ function ShellTabBar({
           </motion.div>
         ) : null}
       </AnimatePresence>
-      <nav aria-label="Primary" className="fixed inset-x-0 bottom-3 z-40 flex justify-center px-4 pb-[env(safe-area-inset-bottom)]">
-        <ul className="grid w-full max-w-[380px] grid-cols-4 gap-1 rounded-full bg-[var(--card)] p-1.5 shadow-[0_0_0_1px_var(--border),0_18px_40px_-14px_rgb(19_26_21/0.35)]">
+      <nav
+        aria-label="Primary"
+        className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[max(0.75rem,var(--fy-safe-bottom))] pt-2 sm:px-4"
+        style={{
+          paddingLeft: "max(0.75rem, var(--fy-safe-left))",
+          paddingRight: "max(0.75rem, var(--fy-safe-right))",
+        }}
+      >
+        <ul className="grid w-full max-w-[380px] grid-cols-4 gap-1 rounded-full bg-[var(--card)] p-1.5 shadow-[0_0_0_1px_var(--border),0_18px_40px_-14px_rgb(19_26_21/0.35)] sm:max-w-[500px]">
           {primaryItems.map((n) => {
             const on = n.id === activeNavId;
             const Icon = n.icon;
@@ -1717,7 +1754,7 @@ function ShellTray({
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.96, y: -4, transition: { duration: 0.15 } }}
       transition={{ type: "spring", bounce: 0, duration: 0.4 }}
-      className="fixed inset-x-3 top-[76px] z-50 origin-top-right rounded-[20px] bg-[var(--card)] p-4 shadow-[var(--fy-pop)] sm:absolute sm:inset-x-auto sm:right-[-8px] sm:top-[calc(100%+12px)] sm:w-[360px]"
+      className="fy-scroll fixed inset-x-3 top-[calc(72px+var(--fy-safe-top))] z-50 max-h-[calc(100dvh-96px-var(--fy-safe-top)-var(--fy-safe-bottom))] origin-top-right overflow-y-auto rounded-[20px] bg-[var(--card)] p-4 shadow-[var(--fy-pop)] sm:absolute sm:inset-x-auto sm:right-[-8px] sm:top-[calc(100%+12px)] sm:w-[360px]"
     >
       <div className="mb-2.5 flex items-center justify-between">
         <p className="font-semibold">Notifications</p>
@@ -1836,7 +1873,14 @@ export function FernlyAppShell({
     <MotionConfig reducedMotion="user">
       <div className={`fy-root ${dark ? "fy-dark" : ""} w-full ${className}`} style={rootStyle}>
         <style>{FERNLY_SHELL_STYLE}</style>
-        <div className="mx-auto flex min-h-[100dvh] w-full max-w-[100rem] gap-[14px] p-2.5 sm:p-[14px] lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
+        <div
+          className="fy-app-viewport w-full max-w-none min-w-0 gap-2.5 p-2 sm:gap-3 sm:p-3 lg:gap-[14px] lg:p-[14px]"
+          style={{
+            paddingTop: "max(0.5rem, var(--fy-safe-top))",
+            paddingRight: "max(0.5rem, var(--fy-safe-right))",
+            paddingLeft: "max(0.5rem, var(--fy-safe-left))",
+          }}
+        >
           <ShellSidebar
             navGroups={navGroups}
             activeNavId={activeNavId}
@@ -1954,7 +1998,7 @@ export function FernlyAppShell({
               ref={(el: HTMLElement | null) => {
                 mainRef.current = el;
               }}
-              className="fy-scroll min-w-0 flex-1 rounded-[22px] bg-[var(--muted)] px-3 pb-28 pt-5 sm:rounded-[26px] sm:px-[22px] sm:pt-6 lg:min-h-0 lg:overflow-y-auto lg:pb-[22px]"
+              className="fy-scroll min-w-0 flex-1 rounded-[22px] bg-[var(--muted)] px-3 pb-[calc(6.75rem+var(--fy-safe-bottom))] pt-4 sm:rounded-[26px] sm:px-[22px] sm:pt-5 lg:min-h-0 lg:overflow-y-auto lg:pb-[22px] lg:pt-6"
             >
               {children}
             </main>
@@ -1963,7 +2007,7 @@ export function FernlyAppShell({
 
         <ShellTabBar navGroups={navGroups} activeNavId={activeNavId} onNavigate={handleNav} onLogout={user.onLogout} />
 
-        <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[84px] z-[70] flex justify-center px-4 lg:bottom-6">
+        <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(84px+var(--fy-safe-bottom))] z-[70] flex justify-center px-4 lg:bottom-[max(1.5rem,var(--fy-safe-bottom))]">
           <AnimatePresence>
             {toastMessage ? (
               <motion.p

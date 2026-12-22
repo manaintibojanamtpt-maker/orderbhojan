@@ -501,7 +501,7 @@ export const PosApp: React.FC = () => {
         ) : undefined
       }
     >
-      <div className="flex h-full min-h-[540px] flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {activeTab === 'ONLINE_ORDERS' && (
           <OnlineOrdersScreen
             orders={orders}

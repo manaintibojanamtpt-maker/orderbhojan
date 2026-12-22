@@ -351,7 +351,7 @@ export default function SystemHealth() {
         </div>
       }
     >
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="w-full max-w-none min-w-0 space-y-6">
         <FernlyViewHead
           title="System Health"
           sub="Operational control surface for incidents, payment recovery, and notification resilience."

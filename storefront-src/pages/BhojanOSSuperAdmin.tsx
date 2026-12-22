@@ -717,7 +717,7 @@ export default function BhojanOSSuperAdmin() {
         ) : undefined
       }
     >
-      <div className="mx-auto max-w-[1280px]">
+      <div className="w-full max-w-none min-w-0">
           {loading && tenants.length === 0 ? (
             <div className="space-y-6">
               <div className="h-10 w-64 rounded-2xl bg-[var(--card)] animate-pulse" />
@@ -758,7 +758,7 @@ export default function BhojanOSSuperAdmin() {
                   )}
 
                   {/* 1. FERNLY EXECUTIVE KPI GRID */}
-                  <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                  <div className="fy-metric-grid">
                     <FernlyStatCard
                       hero
                       title="Total Kitchens"

@@ -4,6 +4,16 @@
  * uses a Fernly green accent, overridable with --fy-a on .fy-root.
  */
 .fy-root {
+  --fy-safe-top: env(safe-area-inset-top, 0px);
+  --fy-safe-right: env(safe-area-inset-right, 0px);
+  --fy-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --fy-safe-left: env(safe-area-inset-left, 0px);
+  width: 100%;
+  min-width: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+  overflow-x: clip;
   --fy-a: #1d7347;
   --fy-950: color-mix(in srgb, var(--fy-a) 46%, #000);
   --fy-800: color-mix(in srgb, var(--fy-a) 76%, #000);
@@ -301,8 +311,22 @@ html.theme-light .fy-root.fy-dark {
   .fy-root :where(input, select, textarea) { font-size: 16px; }
 }
 @media (max-width: 767px) {
-  .fy-root { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
-  .fy-root :where(table) { min-width: 620px; }
+  .fy-root :where(table) { min-width: 560px; }
+}
+.fy-edge-top { padding-top: var(--fy-safe-top); }
+.fy-edge-right { padding-right: var(--fy-safe-right); }
+.fy-edge-bottom { padding-bottom: var(--fy-safe-bottom); }
+.fy-edge-left { padding-left: var(--fy-safe-left); }
+.fy-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: clamp(0.625rem, 1.4vw, 1rem);
+}
+@media (min-width: 360px) {
+  .fy-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .fy-metric-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .fy-root *, .fy-root *::before, .fy-root *::after {

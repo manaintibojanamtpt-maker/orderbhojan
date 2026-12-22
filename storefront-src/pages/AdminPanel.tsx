@@ -967,7 +967,7 @@ export default function AdminPanel() {
         )}
       </AnimatePresence>
 
-      <div className="mx-auto max-w-7xl space-y-6">
+      <div className="w-full max-w-none min-w-0 space-y-6">
         <AnimatePresence mode="wait">
           {tab === "dashboard" && (
             <m.div key="dashboard" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="space-y-12">

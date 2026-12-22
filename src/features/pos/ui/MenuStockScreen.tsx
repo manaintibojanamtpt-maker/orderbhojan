@@ -53,7 +53,7 @@ export const MenuStockScreen: React.FC<MenuStockScreenProps> = ({ restaurantId }
   const outOfStockCount = items.filter((i) => i.isAvailable === false).length;
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto overflow-y-auto">
+    <div className="w-full max-w-none min-w-0 space-y-4 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
