@@ -38,7 +38,7 @@ import {
   ArrowDownLeft
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { m, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import { 
   collection, 
   query, 
@@ -829,14 +829,15 @@ export default function AdminPanel() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-brand-bg dark:bg-dark-bg">
+      <div className="fy-root fy-dark min-h-screen flex items-center justify-center bg-brand-bg dark:bg-dark-bg">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-brand-bg dark:bg-dark-bg flex flex-col md:flex-row transition-colors duration-300">
+    <MotionConfig reducedMotion="user">
+      <div className="fy-root fy-dark min-h-screen bg-brand-bg dark:bg-dark-bg flex flex-col md:flex-row transition-colors duration-300">
       {/* ZOMATO-STYLE NEW ORDER OVERLAY */}
       <AnimatePresence>
         {newOrderIds.length > 0 && (
