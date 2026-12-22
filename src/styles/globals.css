@@ -5,6 +5,7 @@
 @import "./mib-theme.css";
 @import "./ob-tokens.css";
 @import "./bds.css";
+@import "./fernly-bhojanos.css";
 @layer base {
   html {
     @apply antialiased;
