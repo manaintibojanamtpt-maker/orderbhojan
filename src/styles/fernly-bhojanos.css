@@ -205,10 +205,14 @@ html.theme-light .fy-root.fy-dark {
 }
 .fy-root [class~="bg-white/10"],
 .fy-root [class~="bg-white/15"],
-.fy-root [class*="bg-red-600/15"] {
+.fy-root [class*="bg-red-600/15"],
+.fy-root [class*="bg-red-500/10"] {
   background-color: var(--fy-soft) !important;
 }
 .fy-root [class~="text-white"] { color: var(--foreground) !important; }
+.fy-root [class~="bg-amber-500"] [class~="text-white"],
+.fy-root [class~="bg-red-600"] [class~="text-white"],
+.fy-root [class~="bg-orange-500"] [class~="text-white"] { color: #f2f8f4 !important; }
 .fy-root [class~="text-gray-300"],
 .fy-root [class~="text-gray-400"],
 .fy-root [class~="text-gray-500"],
@@ -223,7 +227,9 @@ html.theme-light .fy-root.fy-dark {
 .fy-root [class~="border-zinc-700"],
 .fy-root [class~="border-zinc-750"] { border-color: var(--border) !important; }
 .fy-root [class*="bg-red-600/15"],
-.fy-root [class*="bg-red-600/15"] * { color: var(--fy-mark) !important; }
+.fy-root [class*="bg-red-600/15"] *,
+.fy-root [class*="bg-red-500/10"],
+.fy-root [class*="bg-red-500/10"] * { color: var(--fy-mark) !important; }
 .fy-root [class~="bg-amber-500"],
 .fy-root [class~="bg-red-600"],
 .fy-root [class~="bg-orange-500"] {
@@ -233,6 +239,8 @@ html.theme-light .fy-root.fy-dark {
 }
 .fy-root [class~="text-red-500"],
 .fy-root [class~="text-red-400"] { color: var(--fy-600) !important; }
+.fy-root [class~="text-amber-400"],
+.fy-root [class~="text-amber-300"] { color: var(--fy-600) !important; }
 .fy-root [class~="border-red-500/30"],
 .fy-root [class~="border-red-500/20"] { border-color: color-mix(in srgb, var(--fy-700) 34%, transparent) !important; }
 .fy-root [class*="hover:bg-white/5"]:hover,
