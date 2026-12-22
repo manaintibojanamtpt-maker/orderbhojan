@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Store, ShoppingBag, LogOut, Copy, ExternalLink, CheckCircle2, ChevronRight, X, Menu as MenuIcon, AlertCircle, Volume2, VolumeX, ClipboardList, Shield } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import { DashboardRealtimeProvider } from '../../context/DashboardRealtimeProvider';
 import { OrderAlertProvider, useOrderAlerts } from '../../hooks/useOrderAlerts';
@@ -29,6 +30,7 @@ import {
 } from '../../lib/ownerActiveTenant';
 
 const OwnerLayoutShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { theme } = useTheme();
   const { currentUser, userProfile, logout } = useAuth();
   const { tenantInfo, tenantSlug, tenantId: contextTenantId, refreshTenant } = useTenant();
   const entitlements = useEntitlements();
@@ -183,7 +185,7 @@ const OwnerLayoutShell: React.FC<{ children: React.ReactNode }> = ({ children })
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="fy-root fy-dark flex h-[100dvh] bg-[#0a0a0a] text-white overflow-hidden font-sans">
+      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} flex h-[100dvh] bg-[#0a0a0a] text-white overflow-hidden font-sans`}>
       
       {/* SaaS Sidebar */}
       <aside className="hidden lg:flex w-72 flex-shrink-0 border-r border-white/10 bg-[#0f0f11] flex-col relative z-20">
