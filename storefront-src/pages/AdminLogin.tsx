@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { useNavigate, Link } from 'react-router-dom';
 import logo from '../assets/logo.webp';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { logIncident } from '../lib/monitoring';
 import { EnvironmentConfig } from '../config/environment';
 import { getFirebaseClientConfig, isFirebaseClientConfigReady } from '../config/firebaseClientConfig';
@@ -17,6 +18,7 @@ const initialFirebaseConfig = getFirebaseClientConfig();
 const initialConfigReady = isFirebaseClientConfigReady(initialFirebaseConfig);
 
 const AdminLogin: React.FC = () => {
+  const { theme } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -74,14 +76,14 @@ const AdminLogin: React.FC = () => {
 
   if (authLoading || (currentUser && profileLoading && !userProfile)) {
     return (
-      <div className="fy-root fy-dark min-h-screen flex items-center justify-center bg-gray-50 dark:bg-dark-bg">
+      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-screen flex items-center justify-center bg-gray-50 dark:bg-dark-bg`}>
         <Loader2 className="animate-spin text-red-600" size={48} />
       </div>
     );
   }
 
   return (
-    <div className="fy-root fy-dark h-full overflow-y-auto bg-gray-50 dark:bg-dark-bg p-6 flex flex-col">
+    <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} h-full overflow-y-auto bg-gray-50 dark:bg-dark-bg p-6 flex flex-col`}>
       <div className="flex-1 flex flex-col items-center justify-center w-full py-8">
       <div className="max-w-md w-full">
         <div className="text-center mb-10">
