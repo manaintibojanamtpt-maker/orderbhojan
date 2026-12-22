@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { m, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   Building2, Users, Activity, Settings, Search, Filter, 
   CheckCircle2, Clock, LogOut, User, ChevronRight, Save, Shield, Key, Home,
@@ -549,7 +549,8 @@ export default function BhojanOSSuperAdmin() {
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-[#0c0c0c] text-white flex flex-col md:flex-row relative font-sans selection:bg-white/20 selection:text-white">
+    <MotionConfig reducedMotion="user">
+      <div className="fy-root fy-dark min-h-[100dvh] bg-[#0c0c0c] text-white flex flex-col md:flex-row relative font-sans selection:bg-white/20 selection:text-white">
       
       {/* Desktop Sidebar (Premium Dark) */}
       <div className="hidden md:flex flex-col w-[280px] bg-[#111111] border-r border-white/5 shrink-0 h-[100dvh] sticky top-0">
@@ -1606,6 +1607,7 @@ export default function BhojanOSSuperAdmin() {
         </div>
       </div>
 
-    </div>
+      </div>
+    </MotionConfig>
   );
 }
