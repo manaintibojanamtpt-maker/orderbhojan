@@ -148,7 +148,7 @@ const OwnerLogin = () => {
 
   if (configError) {
     return (
-      <div className="min-h-[100dvh] bg-[#0a0a0a] flex flex-col items-center justify-center gap-4 px-6 text-center">
+      <div className="fy-root fy-dark min-h-[100dvh] bg-[#0a0a0a] flex flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-red-400 font-bold">Configuration error</p>
         <p className="text-sm text-white/60 max-w-md">{configError}</p>
       </div>
@@ -157,7 +157,7 @@ const OwnerLogin = () => {
 
   if (redirecting) {
     return (
-      <div className="min-h-[100dvh] bg-[#0a0a0a] flex flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="fy-root fy-dark min-h-[100dvh] bg-[#0a0a0a] flex flex-col items-center justify-center gap-3 px-6 text-center">
         <Loader2 className="w-8 h-8 animate-spin text-orange-500" />
         <p className="text-sm text-white/60">Taking you to your dashboard…</p>
         <button type="button" className="text-xs text-orange-400 underline" onClick={redirectToOwnerDashboard}>
@@ -265,7 +265,7 @@ const OwnerLogin = () => {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#0a0a0a] flex flex-col px-4 py-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="fy-root fy-dark min-h-[100dvh] bg-[#0a0a0a] flex flex-col px-4 py-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div className="w-full max-w-[420px] mx-auto flex-1 flex flex-col justify-center">
         <Link
           to={marketingHome}
