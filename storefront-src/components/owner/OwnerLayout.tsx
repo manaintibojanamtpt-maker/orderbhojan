@@ -321,7 +321,7 @@ const OwnerLayoutShell: React.FC<{ children: React.ReactNode }> = ({ children })
         </div>
       }
     >
-      <div className="w-full max-w-none min-w-0 space-y-4">
+      <div className="w-full max-w-none min-w-0 space-y-4 pb-20">
         {showSetupNav && location.pathname !== '/owner/dashboard' && (
           <StoreSetupGuide tenantInfo={tenantInfo} menuCount={ownerMenuCount} variant="compact" />
         )}

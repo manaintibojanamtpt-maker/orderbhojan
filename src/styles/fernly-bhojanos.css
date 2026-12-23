@@ -193,36 +193,106 @@ html.theme-light .fy-root.fy-dark {
 .fy-root [class~="bg-[#050505]"],
 .fy-root [class~="bg-[#070504]"],
 .fy-root [class~="bg-[#0a0a0a]"],
+.fy-root [class~="bg-[#0A0A0A]"],
+.fy-root [class~="bg-[#0B0A09]"],
 .fy-root [class~="bg-[#0c0c0c]"],
+.fy-root [class~="bg-[#0d0d0d]"],
+.fy-root [class~="bg-[#0e0e0e]"],
 .fy-root [class~="bg-[#0f0f11]"],
+.fy-root [class~="bg-[#09090b]"],
+.fy-root [class~="bg-dark-bg"],
 .fy-root [class~="bg-zinc-950"],
+.fy-root [class~="bg-slate-950"],
+.fy-root [class~="bg-neutral-950"],
 .fy-root [class~="bg-black"] {
   background-color: var(--background) !important;
 }
+.fy-root [class~="bg-[#111]"],
 .fy-root [class~="bg-[#111111]"],
+.fy-root [class~="bg-[#120D0A]"],
+.fy-root [class~="bg-[#121212]"],
+.fy-root [class~="bg-[#131316]"],
+.fy-root [class~="bg-[#141414]"],
+.fy-root [class~="bg-[#141416]"],
 .fy-root [class~="bg-[#151515]"],
+.fy-root [class~="bg-[#161616]"],
 .fy-root [class~="bg-[#172019]"],
+.fy-root [class~="bg-[#181818]"],
 .fy-root [class~="bg-[#1a1a1a]"],
+.fy-root [class~="bg-[#1c1c1c]"],
+.fy-root [class~="bg-dark-card"],
 .fy-root [class~="bg-zinc-900"],
+.fy-root [class~="bg-slate-900"],
+.fy-root [class~="bg-neutral-900"],
 .fy-root [class~="bg-zinc-850"] {
   background-color: var(--card) !important;
 }
+.fy-root [class*="from-[#111]"]:not(.fy-hero):not(.fy-primary):not(.fy-swirl),
+.fy-root [class*="from-[#1a1a24]"]:not(.fy-hero):not(.fy-primary):not(.fy-swirl),
+.fy-root [class*="to-[#0A0A0A]"]:not(.fy-hero):not(.fy-primary):not(.fy-swirl),
+.fy-root [class*="to-[#14141d]"]:not(.fy-hero):not(.fy-primary):not(.fy-swirl) {
+  background-image: none !important;
+  background-color: var(--card) !important;
+}
+.fy-root [class~="bg-[#1f1f1f]"],
 .fy-root [class~="bg-[#222]"],
 .fy-root [class~="bg-[#222222]"],
 .fy-root [class~="bg-zinc-800"],
+.fy-root [class~="bg-slate-800"],
+.fy-root [class~="bg-neutral-800"],
+.fy-root [class~="bg-black/20"],
+.fy-root [class~="bg-black/30"],
+.fy-root [class~="bg-black/40"],
+.fy-root [class~="bg-black/50"],
+.fy-root [class~="bg-white/[0.02]"],
+.fy-root [class~="bg-white/[0.03]"],
+.fy-root [class~="bg-white/[0.04]"],
 .fy-root [class~="bg-white/5"] {
   background-color: var(--muted) !important;
 }
 .fy-root [class~="bg-white/10"],
 .fy-root [class~="bg-white/15"],
+.fy-root [class~="bg-white/20"],
 .fy-root [class*="bg-red-600/15"],
 .fy-root [class*="bg-red-500/10"] {
   background-color: var(--fy-soft) !important;
 }
-.fy-root [class~="text-white"] { color: var(--foreground) !important; }
+.fy-root [class~="text-white"],
+.fy-root [class~="text-white/90"],
+.fy-root [class~="text-white/80"],
+.fy-root [class~="text-white/75"],
+.fy-root [class~="text-white/70"],
+.fy-root [class~="text-zinc-100"],
+.fy-root [class~="text-zinc-200"],
+.fy-root [class~="text-slate-100"],
+.fy-root [class~="text-slate-200"],
+.fy-root [class~="text-gray-100"],
+.fy-root [class~="text-gray-200"] { color: var(--foreground) !important; }
+.fy-root .fy-primary,
+.fy-root .fy-primary *,
+.fy-root .fy-hero,
+.fy-root .fy-hero *,
+.fy-root .fy-swirl,
+.fy-root .fy-swirl *,
+.fy-root [class~="bg-emerald-500"] [class~="text-white"],
+.fy-root [class~="bg-emerald-600"] [class~="text-white"],
+.fy-root [class~="bg-blue-500"] [class~="text-white"],
+.fy-root [class~="bg-indigo-500"] [class~="text-white"],
 .fy-root [class~="bg-amber-500"] [class~="text-white"],
+.fy-root [class~="bg-red-500"] [class~="text-white"],
 .fy-root [class~="bg-red-600"] [class~="text-white"],
 .fy-root [class~="bg-orange-500"] [class~="text-white"] { color: #f2f8f4 !important; }
+.fy-root [class~="bg-emerald-500"].text-white,
+.fy-root [class~="bg-emerald-600"].text-white,
+.fy-root [class~="bg-blue-500"].text-white,
+.fy-root [class~="bg-indigo-500"].text-white,
+.fy-root [class~="bg-red-500"].text-white,
+.fy-root [class~="bg-red-600"].text-white,
+.fy-root [class~="bg-[#FF6B00]"].text-white { color: #f2f8f4 !important; }
+.fy-root [class~="text-white/60"],
+.fy-root [class~="text-white/55"],
+.fy-root [class~="text-white/50"],
+.fy-root [class~="text-white/40"],
 .fy-root [class~="text-gray-300"],
 .fy-root [class~="text-gray-400"],
 .fy-root [class~="text-gray-500"],
@@ -230,11 +300,17 @@ html.theme-light .fy-root.fy-dark {
 .fy-root [class~="text-zinc-300"],
 .fy-root [class~="text-zinc-400"],
 .fy-root [class~="text-zinc-500"],
-.fy-root [class~="text-zinc-600"] { color: var(--muted-foreground) !important; }
+.fy-root [class~="text-zinc-600"],
+.fy-root [class~="text-slate-300"],
+.fy-root [class~="text-slate-400"],
+.fy-root [class~="text-slate-500"] { color: var(--muted-foreground) !important; }
 .fy-root [class~="border-white/5"],
 .fy-root [class~="border-white/10"],
+.fy-root [class~="border-white/15"],
+.fy-root [class~="border-white/20"],
 .fy-root [class~="border-zinc-800"],
 .fy-root [class~="border-zinc-700"],
+.fy-root [class~="border-slate-800"],
 .fy-root [class~="border-zinc-750"] { border-color: var(--border) !important; }
 .fy-root [class*="bg-red-600/15"],
 .fy-root [class*="bg-red-600/15"] *,

@@ -54,3 +54,18 @@ test('Owner, SuperAdmin, SystemHealth, Admin, Delivery, and POS wrappers remove 
   assert.doesNotMatch(delivery, /bg-\[#0a0a0a\]/);
   assert.match(delivery, /fy-metric-grid/);
 });
+
+test('Fernly light/dark surface remapping, observability migration, and Voice AI clearance are enforced', () => {
+  const css = read('src/styles/fernly-bhojanos.css');
+  assert.match(css, /bg-\[#0B0A09\]/);
+  assert.match(css, /bg-\[#111\]/);
+  assert.match(css, /bg-black\/20/);
+  assert.match(css, /text-white\/60/);
+
+  const app = read('storefront-src/App.tsx');
+  assert.match(app, /path="\/admin\/system-health"[^>]*superAdminOnly/);
+  assert.match(app, /path="\/internal\/observability"[^>]*to="\/admin\/system-health"/);
+
+  const ownerLayout = read('storefront-src/components/owner/OwnerLayout.tsx');
+  assert.match(ownerLayout, /pb-20/);
+});
