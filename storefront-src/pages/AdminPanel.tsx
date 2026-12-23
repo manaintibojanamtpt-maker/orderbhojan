@@ -39,6 +39,11 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { m, AnimatePresence } from 'framer-motion';
+import {
+  FernlyAppShell,
+  useFernlyAccent,
+  type FernlyNavGroup,
+} from '../components/ui/fernly-shell';
 import { 
   collection, 
   query, 
@@ -92,7 +97,8 @@ const CourierBookingModal = lazy(() => import("../components/admin/CourierBookin
 
 export default function AdminPanel() {
   const { logout, userProfile, loading: authLoading } = useAuth();
-  const { theme } = useTheme();
+  const { theme, setTheme } = useTheme();
+  const [accent] = useFernlyAccent('#1d7347');
   const navigate = useNavigate();
   
   // Enable push notifications for admin
@@ -829,14 +835,94 @@ export default function AdminPanel() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-brand-bg dark:bg-dark-bg">
+      <div className={`fy-root ${theme === 'dark' ? 'fy-dark' : ''} min-h-screen flex items-center justify-center bg-brand-bg dark:bg-dark-bg`}>
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600"></div>
       </div>
     );
   }
 
+  const adminNavGroups: FernlyNavGroup[] = [
+    {
+      id: 'operations',
+      label: 'Operations',
+      items: [
+        { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, mobilePrimary: true },
+        { id: 'orders', label: 'Orders', icon: ShoppingBag, badge: newOrderIds.length > 0 ? newOrderIds.length : undefined, mobilePrimary: true },
+        { id: 'menu', label: 'Menu', icon: Utensils, mobilePrimary: true },
+        { id: 'categories', label: 'Categories', icon: FileText },
+        { id: 'refunds', label: 'Refunds', icon: RefreshCcw },
+        { id: 'coupons', label: 'Coupons', icon: Zap },
+      ],
+    },
+    {
+      id: 'platform',
+      label: 'Store & Reports',
+      items: [
+        { id: 'subscriptions', label: 'Subscriptions', icon: Package },
+        { id: 'tenantSubscriptions', label: 'Tenant Plans', icon: CreditCard },
+        { id: 'reviews', label: 'Reviews', icon: Bell },
+        { id: 'banners', label: 'Banners', icon: Package },
+        { id: 'support', label: 'Support', icon: MessageSquare },
+        { id: 'analytics', label: 'Analytics', icon: TrendingUp },
+        { id: 'pricing', label: 'Settings', icon: Settings },
+        { id: 'system-health', label: 'System Health', icon: ShieldCheck },
+      ],
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-brand-bg dark:bg-dark-bg flex flex-col md:flex-row transition-colors duration-300">
+    <FernlyAppShell
+      workspaceName="Mana Inti Bojanam"
+      workspaceBadge="Store Admin"
+      navGroups={adminNavGroups}
+      activeNavId={tab}
+      onNavigate={(id) => {
+        if (id === 'system-health') {
+          window.open('/admin/system-health', '_blank');
+          return;
+        }
+        setTab(id);
+      }}
+      theme={theme}
+      onThemeChange={setTheme}
+      accent={accent}
+      user={{
+        name: 'Store Admin',
+        subtitle: settings.isStoreOpen ? 'Accepting Orders' : 'Store Paused',
+        onProfileClick: () => setTab('pricing'),
+        onLogout: logout,
+      }}
+      toolbarActions={
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={toggleStoreStatus}
+            className={`fy-focus inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-xs font-semibold sm:h-11 ${
+              settings.isStoreOpen ? 'fy-primary' : 'bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]'
+            }`}
+          >
+            <span className={`h-2 w-2 rounded-full ${settings.isStoreOpen ? 'bg-emerald-300' : 'bg-red-500'}`} />
+            <span className="hidden sm:inline">{settings.isStoreOpen ? 'Accepting Orders' : 'Store Paused'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            className="fy-focus grid h-10 w-10 place-items-center rounded-full bg-[var(--card)] text-[var(--foreground)] sm:h-11 sm:w-11"
+            aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
+          >
+            {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} className="text-[var(--fy-rose)]" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/?noredirect=true')}
+            className="fy-focus hidden h-11 w-11 place-items-center rounded-full bg-[var(--card)] text-[var(--foreground)] sm:grid"
+            title="Back to Home"
+          >
+            <Home size={18} />
+          </button>
+        </div>
+      }
+    >
       {/* ZOMATO-STYLE NEW ORDER OVERLAY */}
       <AnimatePresence>
         {newOrderIds.length > 0 && (
@@ -881,137 +967,7 @@ export default function AdminPanel() {
         )}
       </AnimatePresence>
 
-
-      {/* SIDEBAR */}
-      <AnimatePresence>
-        {(isSidebarOpen || (typeof window !== 'undefined' && window.innerWidth >= 768)) && (
-          <m.div 
-            initial={typeof window !== 'undefined' && window.innerWidth < 768 ? { x: -300 } : false}
-            animate={{ x: 0 }}
-            exit={{ x: -300 }}
-            className={`fixed md:sticky top-0 left-0 h-screen w-80 bg-brand-bg dark:bg-dark-bg border-r border-gray-200 dark:border-white/5 flex flex-col z-[70] md:z-auto shadow-2xl md:shadow-none ${!isSidebarOpen && 'hidden'}`}
-          >
-            <div className="p-8 border-b border-gray-100 dark:border-gray-800">
-              <h1 className="text-2xl font-black text-red-600 tracking-tighter leading-snug py-1">MANA INTI<br/>BOJANAM</h1>
-              <p className="text-[10px] font-black text-gray-400 mt-1 uppercase tracking-[0.2em]">Admin Dashboard</p>
-            </div>
-
-            <nav className="flex-1 p-6 space-y-1 overflow-y-auto no-scrollbar">
-              <SidebarLink icon={<Home size={20}/>} label="Back to Home" active={false} onClick={() => navigate("/?noredirect=true")} />
-              <div className="h-4" /> {/* Spacer */}
-              <SidebarLink icon={<LayoutDashboard size={20}/>} label="Dashboard" active={tab === "dashboard"} onClick={() => setTab("dashboard")} />
-              <SidebarLink 
-                icon={<ShoppingBag size={20}/>} 
-                label="Orders" 
-                active={tab === "orders"} 
-                onClick={() => setTab("orders")} 
-                badge={newOrderIds.length > 0 ? newOrderIds.length : undefined}
-              />
-              <SidebarLink icon={<RefreshCcw size={20}/>} label="Refunds" active={tab === "refunds"} onClick={() => setTab("refunds")} />
-              <SidebarLink icon={<Utensils size={20}/>} label="Menu" active={tab === "menu"} onClick={() => setTab("menu")} />
-              <SidebarLink icon={<FileText size={20}/>} label="Categories" active={tab === "categories"} onClick={() => setTab("categories")} />
-              <SidebarLink icon={<Zap size={20}/>} label="Coupons" active={tab === "coupons"} onClick={() => setTab("coupons")} />
-              <SidebarLink icon={<Package size={20}/>} label="Subscriptions" active={tab === "subscriptions"} onClick={() => setTab("subscriptions")} />
-              <SidebarLink icon={<CreditCard size={20}/>} label="Tenant Plans" active={tab === "tenantSubscriptions"} onClick={() => setTab("tenantSubscriptions")} />
-              <SidebarLink icon={<Bell size={20}/>} label="Reviews" active={tab === "reviews"} onClick={() => setTab("reviews")} />
-              <SidebarLink icon={<Package size={20}/>} label="Banners" active={tab === "banners"} onClick={() => setTab("banners")} />
-              <SidebarLink icon={<MessageSquare size={20}/>} label="Support" active={tab === "support"} onClick={() => setTab("support")} />
-              <SidebarLink icon={<TrendingUp size={20}/>} label="Analytics" active={tab === "analytics"} onClick={() => setTab("analytics")} />
-              <SidebarLink icon={<Settings size={20}/>} label="Settings" active={tab === "pricing"} onClick={() => setTab("pricing")} />
-              <SidebarLink icon={<ShieldCheck size={20}/>} label="System Health" active={false} onClick={() => window.open("/admin/system-health", "_blank")} />
-            </nav>
-
-            <div className="p-6 border-t border-gray-100 dark:border-gray-800">
-              <button 
-                onClick={logout}
-                className="flex items-center gap-3 text-gray-500 hover:text-red-600 font-bold transition-colors w-full p-4 bg-gray-50 dark:bg-gray-800/50 rounded-2xl"
-              >
-                <LogOut size={20} />
-                <span>Logout</span>
-              </button>
-            </div>
-          </m.div>
-        )}
-      </AnimatePresence>
-
-      {/* OVERLAY FOR MOBILE SIDEBAR */}
-      <AnimatePresence>
-        {isSidebarOpen && (
-          <m.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setIsSidebarOpen(false)}
-            className="fixed inset-0 bg-black/20 backdrop-blur-sm z-[65] md:hidden"
-          />
-        )}
-      </AnimatePresence>
-
-      {/* MAIN CONTENT */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden bg-gray-50 dark:bg-[#0A0A0A]">
-        {/* APP HEADER */}
-        <div 
-          className="bg-white/80 dark:bg-black/80 backdrop-blur-xl border-b border-gray-100 dark:border-white/5 px-4 flex items-center justify-between sticky top-0 z-[60] flex-shrink-0 transition-all"
-          style={{ 
-            paddingTop: 'calc(10px + env(safe-area-inset-top, 0px))',
-            paddingBottom: '10px'
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <button 
-              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="p-2 hover:bg-gray-100 dark:hover:bg-white/5 rounded-xl transition-all active:scale-95 text-gray-600 dark:text-gray-400"
-            >
-              <LayoutDashboard size={22} />
-            </button>
-            <div className="h-6 w-px bg-gray-200 dark:bg-white/10 mx-1" />
-            <div className="flex flex-col">
-              <span className="font-black text-sm tracking-tight text-red-600 uppercase leading-none">MIB ADMIN</span>
-              <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mt-1">DASHBOARD</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button 
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              className="p-2 hover:bg-gray-100 dark:hover:bg-white/5 rounded-xl transition-colors text-gray-500 dark:text-gray-400"
-            >
-              {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} className="text-red-500" />}
-            </button>
-            <button 
-              onClick={() => navigate("/?noredirect=true")}
-              className="p-2 hover:bg-gray-100 dark:hover:bg-white/5 rounded-xl transition-colors text-gray-500 dark:text-gray-400"
-              title="Back to Home"
-            >
-              <Home size={18} />
-            </button>
-            <div className="h-6 w-px bg-gray-200 dark:bg-white/10 mx-1" />
-            <button 
-              onClick={logout}
-              className="ml-1 p-2 bg-red-500 text-white rounded-xl shadow-lg shadow-red-500/20 active:scale-95 transition-all"
-            >
-              <LogOut size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* STORE STATUS BAR (COMPACT) */}
-        <div className="flex-shrink-0 bg-white dark:bg-black border-b border-gray-100 dark:border-white/5 px-4 py-3 flex items-center justify-between gap-4 z-40">
-          <div className="flex items-center gap-3">
-            <div className={`w-2.5 h-2.5 rounded-full ${settings.isStoreOpen ? 'bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.5)]' : 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]'} animate-pulse`} />
-            <span className="text-xs font-black text-gray-900 dark:text-white uppercase tracking-wider">
-              {settings.isStoreOpen ? 'Accepting Orders' : 'Store Paused'}
-            </span>
-          </div>
-          <button 
-            onClick={toggleStoreStatus}
-            className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none ${settings.isStoreOpen ? 'bg-green-500' : 'bg-red-500'}`}
-          >
-            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition duration-200 ${settings.isStoreOpen ? 'translate-x-6' : 'translate-x-1'}`} />
-          </button>
-        </div>
-        
-        <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 md:px-8 lg:px-12 md:py-8 lg:py-12 bg-brand-bg dark:bg-dark-bg transition-colors duration-300">
+      <div className="w-full max-w-none min-w-0 space-y-6">
         <AnimatePresence mode="wait">
           {tab === "dashboard" && (
             <m.div key="dashboard" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="space-y-12">
@@ -2738,31 +2694,7 @@ export default function AdminPanel() {
           </Suspense>
         )}
       </div>
-    </div>
-  </div>
-);
-}
-
-function SidebarLink({ icon, label, active, onClick, badge }: { icon: React.ReactNode, label: string, active: boolean, onClick: () => void, badge?: number }) {
-  return (
-    <button 
-      onClick={onClick}
-      className={`w-full flex items-center justify-between p-4 rounded-2xl font-bold transition-all ${
-        active 
-          ? "bg-red-50 dark:bg-red-900/20 text-red-600 shadow-sm" 
-          : "text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-600 dark:hover:text-gray-200"
-      }`}
-    >
-      <div className="flex items-center gap-4">
-        {icon}
-        <span>{label}</span>
-      </div>
-      {badge && (
-        <span className="bg-red-600 text-white text-[10px] w-5 h-5 flex items-center justify-center rounded-full animate-pulse">
-          {badge}
-        </span>
-      )}
-    </button>
+    </FernlyAppShell>
   );
 }
 

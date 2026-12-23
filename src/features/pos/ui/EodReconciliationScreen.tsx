@@ -260,7 +260,7 @@ const loadReport = async () => {
   const isShort = cashReconciliation.variance < 0;
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto overflow-y-auto">
+    <div className="w-full max-w-none min-w-0 space-y-4 sm:space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>

@@ -15,7 +15,7 @@ import type {
   CheckoutPromoViewModel,
 } from './types';
 
-export type CheckoutPaymentMethodId = 'upi' | 'cod' | 'razorpay';
+export type CheckoutPaymentMethodId = 'upi' | 'cod' | 'razorpay' | 'cashfree';
 
 export interface CheckoutPaymentOptionViewModel {
   readonly id: CheckoutPaymentMethodId;

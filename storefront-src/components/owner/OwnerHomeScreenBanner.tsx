@@ -19,12 +19,14 @@ export const OwnerHomeScreenBanner: React.FC = () => {
 
   return (
     <>
-      <div className="bg-indigo-500/10 border-b border-indigo-500/20 px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shrink-0 relative z-10">
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shrink-0 relative z-10 shadow-[var(--fy-shadow)]">
         <div className="flex items-start sm:items-center gap-3 pr-6">
-          <Smartphone size={18} className="text-indigo-400 mt-0.5 sm:mt-0 shrink-0" />
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--fy-soft)] text-[var(--fy-mark)] shrink-0">
+            <Smartphone size={18} />
+          </div>
           <div>
-            <p className="text-sm font-bold text-indigo-300">Add BhojanOS to your home screen</p>
-            <p className="text-xs text-indigo-300/70 mt-0.5">
+            <p className="text-sm font-bold text-[var(--foreground)]">Add BhojanOS to your home screen</p>
+            <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
               Install the owner app for one-tap access and reliable new-order sound alerts.
             </p>
           </div>
@@ -33,7 +35,7 @@ export const OwnerHomeScreenBanner: React.FC = () => {
           <button
             type="button"
             onClick={() => void handlePrimary()}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 text-xs font-bold bg-indigo-500 hover:bg-indigo-600 text-white px-4 py-2 rounded-lg transition-colors"
+            className="fy-primary fy-focus flex-1 sm:flex-none inline-flex items-center justify-center gap-2 text-xs font-bold px-4 py-2 rounded-full transition-colors"
           >
             <Download size={14} />
             {ios || !canNativeInstall ? 'How to install' : 'Install app'}
@@ -41,7 +43,7 @@ export const OwnerHomeScreenBanner: React.FC = () => {
           <button
             type="button"
             onClick={dismiss}
-            className="rounded-lg p-2 text-indigo-300/50 hover:text-indigo-200 hover:bg-white/5"
+            className="rounded-full p-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]"
             aria-label="Dismiss"
           >
             <X size={16} />

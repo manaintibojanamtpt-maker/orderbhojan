@@ -63,12 +63,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ tenantId }) 
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-colors relative"
+        className="fy-focus grid h-10 w-10 sm:h-11 sm:w-11 place-items-center rounded-full bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--fy-soft)] transition-colors relative"
         aria-label="Notifications"
       >
         <Bell size={18} />
         {totalBadge > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-red-500 rounded-full text-[10px] font-bold flex items-center justify-center">
+          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-red-500 text-[#f2f8f4] rounded-full text-[10px] font-bold flex items-center justify-center">
             {totalBadge > 9 ? '9+' : totalBadge}
           </span>
         )}

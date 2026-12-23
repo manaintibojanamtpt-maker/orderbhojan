@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTheme } from '../context/ThemeContext';
 import { m, AnimatePresence } from 'framer-motion';
+import {
+  FernlyAppShell,
+  FernlyViewHead,
+  useFernlyAccent,
+  type FernlyNavGroup,
+} from '../components/ui/fernly-shell';
 import {
   loadOpsDashboardSnapshot,
   OPS_UNAVAILABLE,
@@ -137,6 +144,8 @@ const MetricCard = ({ title, value, subtitle, icon: Icon, trend, colorClass = "t
 // ============================================================================
 
 export default function SystemHealth() {
+  const { theme, setTheme } = useTheme();
+  const [accent] = useFernlyAccent('#1d7347');
   const navigate = useNavigate();
   const [incidents, setIncidents] = useState<SystemIncident[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<SystemIncident | null>(null);
@@ -285,29 +294,38 @@ export default function SystemHealth() {
     }
   };
 
+  const healthNavGroups: FernlyNavGroup[] = [
+    {
+      id: 'ops',
+      label: 'Operations',
+      items: [
+        { id: 'system-health', label: 'System Health', icon: ShieldAlert, mobilePrimary: true },
+        { id: 'super-admin', label: 'Command Center', icon: Activity, mobilePrimary: true },
+        { id: 'admin', label: 'Store Admin', icon: ArrowLeft, mobilePrimary: true },
+      ],
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white pb-20 transition-colors">
-      
-      {/* 1. TOP HEADER */}
-      <header className="bg-white dark:bg-dark-bg border-b border-gray-200 dark:border-white/5 sticky top-0 z-20 shadow-sm pt-[max(env(safe-area-inset-top),1rem)] sm:pt-0">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-2 sm:mt-0">
-          <div>
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={() => navigate(-1)}
-                className="p-2 -ml-2 rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
-                aria-label="Go back"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <ShieldAlert className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-              <h1 className="text-2xl font-bold text-gray-900 dark:text-white leading-none">System Health</h1>
-            </div>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mt-2 pl-[44px]">
-              Operational control surface for incidents, payment recovery, and notification resilience.
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-white/5 px-3 py-1.5 rounded-full border border-gray-200 dark:border-white/10">
+    <FernlyAppShell
+      workspaceName="BhojanOS"
+      workspaceBadge="System Health"
+      navGroups={healthNavGroups}
+      activeNavId="system-health"
+      onNavigate={(id) => {
+        if (id === 'super-admin') navigate('/super-admin');
+        else if (id === 'admin') navigate('/admin');
+      }}
+      theme={theme}
+      onThemeChange={setTheme}
+      accent={accent}
+      user={{
+        name: 'Platform Ops',
+        subtitle: latestDeploy ? `Build ${latestDeploy}` : 'Telemetry & Incidents',
+      }}
+      toolbarActions={
+        <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2 rounded-full bg-[var(--card)] px-3 py-1.5 text-xs font-semibold text-[var(--foreground)]">
             <span className="flex h-2 w-2 relative">
               {systemStatus === 'operational' && (
                 <>
@@ -315,38 +333,30 @@ export default function SystemHealth() {
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
                 </>
               )}
-              {systemStatus === 'degraded' && (
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-              )}
-              {systemStatus === 'unavailable' && (
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-gray-400"></span>
-              )}
+              {systemStatus === 'degraded' && <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>}
+              {systemStatus === 'unavailable' && <span className="relative inline-flex rounded-full h-2 w-2 bg-gray-400"></span>}
             </span>
-            {systemStatus === 'operational' && 'System Operational'}
-            {systemStatus === 'degraded' && 'System Degraded'}
-            {systemStatus === 'unavailable' && OPS_UNAVAILABLE}
-            {latestDeploy && (
-              <>
-                <span className="mx-2 text-gray-300 dark:text-gray-600">|</span>
-                <span>Build {latestDeploy}</span>
-              </>
-            )}
-            <span className="mx-2 text-gray-300 dark:text-gray-600">|</span>
-            <Clock className="w-4 h-4" />
-            {isRefreshing ? 'Refreshing…' : lastUpdated ? `Updated ${formatDate(lastUpdated)}` : 'Not loaded'}
-            <button
-              onClick={refreshDashboard}
-              disabled={isRefreshing}
-              className="ml-1 p-1 rounded hover:bg-gray-200 dark:hover:bg-white/10 disabled:opacity-50"
-              aria-label="Refresh dashboard"
-            >
-              <RefreshCcw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            </button>
+            {systemStatus === 'operational' ? 'Operational' : systemStatus === 'degraded' ? 'Degraded' : OPS_UNAVAILABLE}
           </div>
+          <button
+            type="button"
+            onClick={refreshDashboard}
+            disabled={isRefreshing}
+            className="fy-ghost fy-focus inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-xs font-semibold sm:h-11 sm:px-4 sm:text-sm disabled:opacity-50"
+            aria-label="Refresh dashboard"
+          >
+            <RefreshCcw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">{isRefreshing ? 'Refreshing…' : lastUpdated ? `Updated ${formatDate(lastUpdated)}` : 'Refresh'}</span>
+          </button>
         </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      }
+    >
+      <div className="w-full max-w-none min-w-0 space-y-6">
+        <FernlyViewHead
+          title="System Health"
+          sub="Operational control surface for incidents, payment recovery, and notification resilience."
+          id="fy-h-system-health"
+        />
         
         {/* ACTIVE FILTER BAR */}
         <AnimatePresence>
@@ -550,7 +560,7 @@ export default function SystemHealth() {
             </div>
           </section>
         </div>
-      </main>
+      </div>
 
       {/* 4. MOBILE KPI BOTTOM DRAWER */}
       <AnimatePresence>
@@ -671,6 +681,6 @@ export default function SystemHealth() {
         )}
       </AnimatePresence>
 
-    </div>
+    </FernlyAppShell>
   );
 }

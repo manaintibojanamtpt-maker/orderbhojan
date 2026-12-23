@@ -36,7 +36,7 @@ export const DeliveryIntelligence: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex-1 p-8 flex items-center justify-center">
+      <div className="flex min-h-[240px] w-full items-center justify-center p-4 sm:p-6">
         <div className="animate-spin w-8 h-8 border-4 border-red-500 border-t-transparent rounded-full" />
       </div>
     );
@@ -47,17 +47,16 @@ export const DeliveryIntelligence: React.FC = () => {
     : "Not enough data to generate recommendations. Keep serving orders to unlock AI insights.";
 
   return (
-    <div className="flex-1 p-8 overflow-y-auto bg-[#0a0a0a]">
-      <div className="max-w-6xl mx-auto space-y-8">
+    <div className="w-full max-w-none min-w-0 space-y-5 sm:space-y-6">
         
         {/* Header */}
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="text-3xl font-black text-white flex items-center gap-3">
-              <Rocket className="text-red-500" />
-              Delivery
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-black text-white flex items-center gap-2.5 sm:gap-3">
+              <Rocket className="text-red-500 shrink-0" />
+              <span className="truncate">Delivery</span>
             </h1>
-            <p className="text-gray-400 mt-2 text-sm">Analyze your delivery performance and optimize service areas.</p>
+            <p className="text-gray-400 mt-1.5 text-sm">Analyze your delivery performance and optimize service areas.</p>
           </div>
         </div>
 
@@ -65,21 +64,21 @@ export const DeliveryIntelligence: React.FC = () => {
         <m.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-gradient-to-r from-red-900/40 to-orange-900/40 border border-red-500/20 rounded-2xl p-6 relative overflow-hidden"
+          className="bg-gradient-to-r from-red-900/40 to-orange-900/40 border border-red-500/20 rounded-2xl p-4 sm:p-5 lg:p-6 relative overflow-hidden"
         >
-          <div className="absolute top-0 right-0 p-6 opacity-10">
+          <div className="absolute top-0 right-0 p-4 sm:p-6 opacity-10 pointer-events-none">
             <BrainCircuit size={100} />
           </div>
-          <div className="relative z-10 flex gap-4">
-            <div className="w-12 h-12 rounded-xl bg-red-500/20 flex items-center justify-center shrink-0">
+          <div className="relative z-10 flex flex-col sm:flex-row gap-3 sm:gap-4">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-red-500/20 flex items-center justify-center shrink-0">
               <BrainCircuit className="text-red-400" />
             </div>
-            <div>
-              <h3 className="text-lg font-bold text-white mb-1">AI Growth Insight</h3>
-              <p className="text-red-200/80 leading-relaxed max-w-3xl">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-base sm:text-lg font-bold text-white mb-1">AI Growth Insight</h3>
+              <p className="text-sm sm:text-base text-red-200/80 leading-relaxed max-w-3xl">
                 {aiRecommendation}
               </p>
-              <div className="mt-4 flex gap-3">
+              <div className="mt-4 flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={() => navigate('/owner/settings?tab=location')}
@@ -93,89 +92,89 @@ export const DeliveryIntelligence: React.FC = () => {
         </m.div>
 
         {/* KPI Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="fy-metric-grid">
           <m.div 
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.1 }}
-            className="bg-white/5 border border-white/10 rounded-2xl p-6"
+            className="min-w-0 bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5"
           >
-            <div className="flex items-center gap-3 mb-4 text-gray-400">
-              <Navigation size={18} />
-              <h3 className="font-bold text-sm">Avg Delivery Distance</h3>
+            <div className="flex items-center gap-2.5 mb-3 text-gray-400">
+              <Navigation size={18} className="shrink-0" />
+              <h3 className="font-bold text-xs sm:text-sm truncate">Avg Delivery Distance</h3>
             </div>
-            <div className="text-3xl font-black text-white">{metrics.avgDistance.toFixed(1)} <span className="text-xl text-gray-500 font-bold">km</span></div>
+            <div className="text-2xl sm:text-3xl font-black text-white">{metrics.avgDistance.toFixed(1)} <span className="text-base sm:text-xl text-gray-500 font-bold">km</span></div>
           </m.div>
 
           <m.div 
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.2 }}
-            className="bg-white/5 border border-white/10 rounded-2xl p-6"
+            className="min-w-0 bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5"
           >
-            <div className="flex items-center gap-3 mb-4 text-gray-400">
-              <CheckCircle2 size={18} className="text-green-500" />
-              <h3 className="font-bold text-sm">Success Rate</h3>
+            <div className="flex items-center gap-2.5 mb-3 text-gray-400">
+              <CheckCircle2 size={18} className="text-green-500 shrink-0" />
+              <h3 className="font-bold text-xs sm:text-sm truncate">Success Rate</h3>
             </div>
-            <div className="text-3xl font-black text-white">{metrics.successRate.toFixed(1)}<span className="text-xl text-gray-500 font-bold">%</span></div>
+            <div className="text-2xl sm:text-3xl font-black text-white">{metrics.successRate.toFixed(1)}<span className="text-base sm:text-xl text-gray-500 font-bold">%</span></div>
           </m.div>
 
           <m.div 
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.3 }}
-            className="bg-white/5 border border-white/10 rounded-2xl p-6"
+            className="min-w-0 bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5"
           >
-            <div className="flex items-center gap-3 mb-4 text-gray-400">
-              <Target size={18} />
-              <h3 className="font-bold text-sm">Avg Delivery Fee</h3>
+            <div className="flex items-center gap-2.5 mb-3 text-gray-400">
+              <Target size={18} className="shrink-0" />
+              <h3 className="font-bold text-xs sm:text-sm truncate">Avg Delivery Fee</h3>
             </div>
-            <div className="text-3xl font-black text-white"><span className="text-xl text-gray-500 font-bold">₹</span>{metrics.avgFee.toFixed(0)}</div>
+            <div className="text-2xl sm:text-3xl font-black text-white"><span className="text-base sm:text-xl text-gray-500 font-bold">₹</span>{metrics.avgFee.toFixed(0)}</div>
           </m.div>
 
           <m.div 
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.4 }}
-            className="bg-white/5 border border-white/10 rounded-2xl p-6 relative overflow-hidden group"
+            className="min-w-0 bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5 relative overflow-hidden group"
           >
             <div className="absolute inset-0 bg-red-500/5 group-hover:bg-red-500/10 transition-colors" />
             <div className="relative z-10">
-              <div className="flex items-center gap-3 mb-4 text-red-400">
-                <AlertCircle size={18} />
-                <h3 className="font-bold text-sm">Lost Due to Radius</h3>
+              <div className="flex items-center gap-2.5 mb-3 text-red-400">
+                <AlertCircle size={18} className="shrink-0" />
+                <h3 className="font-bold text-xs sm:text-sm truncate">Lost Due to Radius</h3>
               </div>
-              <div className="text-3xl font-black text-white">{metrics.outOfBoundsAttempts} <span className="text-xl text-gray-500 font-bold">orders</span></div>
+              <div className="text-2xl sm:text-3xl font-black text-white">{metrics.outOfBoundsAttempts} <span className="text-base sm:text-xl text-gray-500 font-bold">orders</span></div>
             </div>
           </m.div>
         </div>
 
         {/* Detailed Insights */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           
           {/* Top Ordering Areas */}
-          <div className="bg-white/5 border border-white/10 rounded-2xl overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-white/10">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <MapPin className="text-red-500" size={20} />
+          <div className="min-w-0 bg-white/5 border border-white/10 rounded-2xl overflow-hidden flex flex-col">
+            <div className="p-4 sm:p-5 lg:p-6 border-b border-white/10">
+              <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                <MapPin className="text-red-500 shrink-0" size={20} />
                 Top Ordering Areas
               </h2>
             </div>
-            <div className="p-6 flex-1">
+            <div className="p-4 sm:p-5 lg:p-6 flex-1 min-w-0">
               {metrics.topAreas.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-gray-500">
+                <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-gray-500">
                   <MapPin size={48} className="mb-4 opacity-20" />
                   <p>No area data available yet.</p>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3 sm:space-y-4">
                   {metrics.topAreas.map((area, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-4 bg-black/20 rounded-xl border border-white/5">
-                      <div>
-                        <h4 className="font-bold text-white">{area.name}</h4>
+                    <div key={idx} className="flex items-center justify-between gap-3 p-3.5 sm:p-4 bg-black/20 rounded-xl border border-white/5 min-w-0">
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-white truncate">{area.name}</h4>
                         <p className="text-sm text-gray-400">{area.orders} orders</p>
                       </div>
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <p className="font-black text-green-400 tabular-nums">{formatPrice(area.revenue)}</p>
                         <p className="text-xs text-gray-500">Revenue</p>
                       </div>
@@ -187,14 +186,14 @@ export const DeliveryIntelligence: React.FC = () => {
           </div>
 
           {/* Map Placeholder / Activity */}
-          <div className="bg-white/5 border border-white/10 rounded-2xl overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-white/10">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <Activity className="text-blue-500" size={20} />
+          <div className="min-w-0 bg-white/5 border border-white/10 rounded-2xl overflow-hidden flex flex-col">
+            <div className="p-4 sm:p-5 lg:p-6 border-b border-white/10">
+              <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                <Activity className="text-blue-500 shrink-0" size={20} />
                 Service Health
               </h2>
             </div>
-            <div className="p-6 flex-1 flex flex-col gap-6">
+            <div className="p-4 sm:p-5 lg:p-6 flex-1 flex flex-col gap-4 sm:gap-6 min-w-0">
               
               <div className="p-4 bg-black/20 rounded-xl border border-white/5 relative overflow-hidden">
                 <div className="absolute right-0 top-0 h-full w-1/2 bg-gradient-to-l from-green-500/10 to-transparent pointer-events-none" />
@@ -226,7 +225,6 @@ export const DeliveryIntelligence: React.FC = () => {
           </div>
 
         </div>
-      </div>
     </div>
   );
 };

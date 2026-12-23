@@ -18,6 +18,12 @@ import {
 import { posDb } from '../db/posDatabase';
 import { getOrderSyncService } from '../services/orderSyncService';
 import { useAuthorizedPosTenant } from '../hooks/useAuthorizedPosTenant';
+import { useTheme } from '@/features/theme/themeService';
+import {
+  FernlyAppShell,
+  useFernlyAccent,
+  type FernlyNavGroup,
+} from '@/components/ui/fernly-shell';
 import { getFirebaseAuth } from '@/firebase/init';
 import { getAppConfig } from '@/config';
 import { audioAlert } from '../services/audioAlertService';
@@ -60,6 +66,8 @@ export const PosApp: React.FC = () => {
    * this resolves there is no tenant and nothing can trade.
    */
   const tenant = useAuthorizedPosTenant();
+  const { effectiveTheme, setTheme } = useTheme();
+  const [accent] = useFernlyAccent('#1d7347');
   const [activeTab, setActiveTab] = useState<PosTab>('ONLINE_ORDERS');
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [syncQueueCount, setSyncQueueCount] = useState(0);
@@ -259,7 +267,7 @@ export const PosApp: React.FC = () => {
    */
   if (!hasTenant) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6 font-sans">
+      <div className={`fy-root ${effectiveTheme === 'dark' ? 'fy-dark' : ''} min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6 font-sans`}>
         <div className="max-w-lg w-full rounded-2xl border border-zinc-800 bg-zinc-900 p-8 flex flex-col gap-5">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-center font-black text-lg">
@@ -353,254 +361,147 @@ export const PosApp: React.FC = () => {
     );
   }
 
+  const posNavGroups: FernlyNavGroup[] = [
+    {
+      id: 'service',
+      label: 'Service',
+      items: [
+        { id: 'ONLINE_ORDERS', label: 'Online Orders', shortLabel: 'Orders', icon: ShoppingBag, badge: newOrdersCount > 0 ? newOrdersCount : undefined, mobilePrimary: true },
+        { id: 'WALK_IN', label: 'Walk-in Billing', shortLabel: 'Billing', icon: Receipt, mobilePrimary: true },
+        { id: 'KOT', label: 'Kitchen (KOT)', shortLabel: 'KOT', icon: ChefHat, badge: activeKotsCount > 0 ? activeKotsCount : undefined, mobilePrimary: true },
+      ],
+    },
+    {
+      id: 'backoffice',
+      label: 'Operations',
+      items: [
+        { id: 'EOD', label: 'EOD & Cash', icon: TrendingUp },
+        { id: 'OWNER_INTELLIGENCE', label: 'Insights', icon: Sparkles },
+        { id: 'MENU_STOCK', label: 'Menu & Stock', icon: Package },
+      ],
+    },
+  ];
+
+  const hasSyncBanner = Boolean(reauthNotice || blockedDetail || queueHealth.oldestPendingAgeMs > 5 * 60_000);
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-white flex flex-col font-sans select-none">
-      {/* Top Tablet Header Bar (Touch targets min 48px) */}
-      <header className="h-[68px] px-6 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between shrink-0">
-        {/* Brand & Restaurant Info */}
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-center font-black text-lg shadow-md">
-              OB
-            </div>
-            <div>
-              <div className="text-sm font-black tracking-tight text-white flex items-center gap-2">
-                <span>ORDERBHOJAN POS</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-extrabold">
-                  TABLET PWA
-                </span>
-              </div>
-              <div className="text-xs text-zinc-400 font-semibold flex items-center">
-                {restaurantName}
-                <span className="ml-2 text-[10px] font-mono text-zinc-600">{deviceId}</span>
-                {tenant.role && (
-                  <span
-                    className="ml-2 px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px] font-black uppercase"
-                    title="Your server-assigned role for this restaurant"
-                  >
-                    {tenant.role}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/*
-            Tenant switcher. Only rendered when the server authorized more than
-            one tenant, because offering a choice of one is noise. Each option is
-            a tenant this account is a member of; selecting one is re-verified
-            against the server before it takes effect.
-          */}
+    <FernlyAppShell
+      workspaceName="IntiBojanam POS"
+      workspaceBadge={restaurantName || 'Tablet PWA'}
+      navGroups={posNavGroups}
+      activeNavId={activeTab}
+      onNavigate={(id) => setActiveTab(id as PosTab)}
+      theme={effectiveTheme}
+      onThemeChange={setTheme}
+      accent={accent}
+      className="select-none"
+      sidebarSummary={{
+        title: isOnline ? (isSyncing ? 'Syncing queue…' : 'POS Online') : 'Offline Mode',
+        subtitle: syncQueueCount > 0 ? `${syncQueueCount} actions queued` : `Device ${deviceId.slice(-6)}`,
+        progressPct: isOnline && syncQueueCount === 0 ? 100 : 50,
+        actionLabel: 'New Walk-in Bill',
+        onAction: () => setActiveTab('WALK_IN'),
+      }}
+      user={{
+        name: tenant.role ? `POS · ${tenant.role}` : 'POS Terminal',
+        subtitle: restaurantName || deviceId,
+      }}
+      toolbarActions={
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {tenant.tenants.length > 1 && (
-            <label className="flex items-center gap-2">
-              <span className="text-[10px] uppercase font-black text-zinc-500">Restaurant</span>
-              <select
-                value={restaurantId}
-                disabled={tenant.status === 'switching'}
-                onChange={(event) => void tenant.switchTenant(event.target.value)}
-                className="min-h-[40px] px-3 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-white disabled:opacity-50"
-                aria-label="Select restaurant"
-              >
-                {tenant.tenants.map((entry) => (
-                  <option key={entry.tenantId} value={entry.tenantId}>
-                    {entry.name ?? entry.tenantId}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <select
+              value={restaurantId}
+              disabled={tenant.status === 'switching'}
+              onChange={(event) => void tenant.switchTenant(event.target.value)}
+              className="hidden h-10 max-w-[150px] rounded-full border border-[var(--border)] bg-[var(--card)] px-3 text-xs font-semibold text-[var(--foreground)] sm:block disabled:opacity-50"
+              aria-label="Select restaurant"
+            >
+              {tenant.tenants.map((entry) => (
+                <option key={entry.tenantId} value={entry.tenantId}>
+                  {entry.name ?? entry.tenantId}
+                </option>
+              ))}
+            </select>
           )}
-        </div>
 
-        {/* Navigation Tabs (Min 48px height) */}
-        <nav className="hidden sm:flex items-center bg-zinc-950 p-1 rounded-2xl border border-zinc-800 gap-1">
-          <button
-            onClick={() => setActiveTab('ONLINE_ORDERS')}
-            className={`min-h-[48px] px-5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all ${
-              activeTab === 'ONLINE_ORDERS'
-                ? 'bg-amber-500 text-zinc-950 shadow-md'
-                : 'text-zinc-400 hover:text-white'
+          <div
+            className={`hidden sm:inline-flex h-10 items-center gap-2 rounded-full px-3 text-xs font-bold ${
+              !isOnline
+                ? 'bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]'
+                : isSyncing
+                  ? 'bg-[var(--fy-amber-bg)] text-[var(--fy-amber)]'
+                  : 'bg-[var(--fy-soft)] text-[var(--fy-text)]'
             }`}
           >
-            <ShoppingBag className="w-4 h-4" />
-            <span>Online Orders</span>
-            {newOrdersCount > 0 && (
-              <span className="w-5 h-5 rounded-full bg-rose-500 text-white text-[11px] font-black flex items-center justify-center animate-bounce">
-                {newOrdersCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab('WALK_IN')}
-            className={`min-h-[48px] px-5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all ${
-              activeTab === 'WALK_IN'
-                ? 'bg-amber-500 text-zinc-950 shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Receipt className="w-4 h-4" />
-            <span>Walk-in Billing</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('KOT')}
-            className={`min-h-[48px] px-5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all ${
-              activeTab === 'KOT'
-                ? 'bg-amber-500 text-zinc-950 shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <ChefHat className="w-4 h-4" />
-            <span>Kitchen (KOT)</span>
-            {activeKotsCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-amber-400 text-[11px] font-bold border border-zinc-700">
-                {activeKotsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab('EOD')}
-            className={`min-h-[48px] px-4 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all ${
-              activeTab === 'EOD'
-                ? 'bg-amber-500 text-zinc-950 shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4" />
-            <span>EOD</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('OWNER_INTELLIGENCE')}
-            className={`min-h-[48px] px-4 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all ${
-              activeTab === 'OWNER_INTELLIGENCE'
-                ? 'bg-amber-500 text-zinc-950 shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>Insights</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('MENU_STOCK')}
-            className={`min-h-[48px] px-4 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all ${
-              activeTab === 'MENU_STOCK'
-                ? 'bg-amber-500 text-zinc-950 shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Package className="w-4 h-4 text-amber-400" />
-            <span>Stock</span>
-          </button>
-        </nav>
-
-        {/* System Indicators & Hardware Controls */}
-        <div className="flex items-center gap-2.5">
-          {/* Online/Syncing/Offline Status Pill */}
-          <div className={`min-h-[48px] px-3.5 rounded-xl flex items-center gap-2 text-xs font-bold border ${
-            !isOnline
-              ? 'bg-rose-950/60 border-rose-800 text-rose-300'
-              : isSyncing
-              ? 'bg-amber-950/60 border-amber-800 text-amber-300'
-              : 'bg-emerald-950/40 border-emerald-800 text-emerald-400'
-          }`}>
             {!isOnline ? (
-              <>
-                <WifiOff className="w-4 h-4 text-rose-400 shrink-0" />
-                <div className="flex flex-col text-[11px] leading-tight">
-                  <span className="font-extrabold text-rose-300">OFFLINE</span>
-                  <span className="text-[9px] text-zinc-400">Local POS Active</span>
-                </div>
-                {syncQueueCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-rose-900/80 text-rose-200 text-[10px] font-black">
-                    SYNC: {syncQueueCount} PENDING
-                  </span>
-                )}
-              </>
+              <WifiOff className="h-4 w-4" />
             ) : isSyncing ? (
-              <>
-                <RefreshCw className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
-                <span className="font-extrabold text-amber-300">SYNCING...</span>
-              </>
+              <RefreshCw className="h-4 w-4 animate-spin" />
             ) : (
-              <>
-                <Wifi className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="font-extrabold text-emerald-400">ONLINE</span>
-                {syncQueueCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px]">
-                    {syncQueueCount} pending
-                  </span>
-                )}
-              </>
+              <Wifi className="h-4 w-4" />
             )}
+            <span>{!isOnline ? 'OFFLINE' : isSyncing ? 'SYNCING' : 'ONLINE'}</span>
+            {syncQueueCount > 0 ? <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">{syncQueueCount}</span> : null}
           </div>
 
-          {/* Sound Toggle */}
           <button
+            type="button"
             onClick={toggleSound}
-            className={`min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center border transition-colors ${
-              isMuted
-                ? 'bg-zinc-850 border-zinc-750 text-zinc-500 hover:text-zinc-300'
-                : 'bg-amber-500/20 border-amber-500/40 text-amber-400 hover:bg-amber-500/30'
-            }`}
+            className="fy-focus grid h-10 w-10 place-items-center rounded-full bg-[var(--card)] text-[var(--foreground)] sm:h-11 sm:w-11"
             title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
+            aria-label={isMuted ? 'Unmute Sound' : 'Mute Sound'}
           >
-            {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            {isMuted ? <VolumeX className="h-[18px] w-[18px] text-[var(--fy-rose)]" /> : <Volume2 className="h-[18px] w-[18px] text-[var(--fy-mark)]" />}
           </button>
 
-          {/* Fullscreen Button */}
           <button
+            type="button"
             onClick={toggleFullscreen}
-            className="min-h-[48px] min-w-[48px] rounded-xl bg-zinc-850 border border-zinc-750 flex items-center justify-center text-zinc-300 hover:text-white transition-colors"
+            className="fy-focus hidden h-11 w-11 place-items-center rounded-full bg-[var(--card)] text-[var(--foreground)] sm:grid"
             title="Toggle Tablet Fullscreen"
+            aria-label="Toggle Tablet Fullscreen"
           >
-            {isFullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
+            {isFullscreen ? <Minimize className="h-[18px] w-[18px]" /> : <Maximize className="h-[18px] w-[18px]" />}
           </button>
 
-          {/* Clock */}
-          <div className="hidden lg:flex items-center gap-1.5 text-xs font-mono text-zinc-400 pl-2">
-            <Clock className="w-3.5 h-3.5" />
+          <div className="hidden xl:flex items-center gap-1.5 px-2 text-xs font-mono text-[var(--muted-foreground)]">
+            <Clock className="h-3.5 w-3.5" />
             <span>{currentTime}</span>
           </div>
         </div>
-      </header>
-
-      {/* Actionable sync banners: offline depth, re-auth and permanent failures.
-          Nothing in the queue is allowed to fail silently. */}
-      {(reauthNotice || blockedDetail || queueHealth.oldestPendingAgeMs > 5 * 60_000) && (
-        <div className="px-6 py-2 flex flex-col gap-1.5 shrink-0">
-          {reauthNotice && (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-700 bg-amber-950/50 px-4 py-2 text-xs text-amber-200">
-              <span className="font-semibold">{reauthNotice}</span>
-              <button
-                onClick={handleRetryBlocked}
-                className="min-h-[36px] px-3 rounded-lg bg-amber-500 text-zinc-950 font-black text-[11px] uppercase"
-              >
-                Resume sync
-              </button>
-            </div>
-          )}
-          {blockedDetail && (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-800 bg-rose-950/50 px-4 py-2 text-xs text-rose-200">
-              <span className="font-semibold">{blockedDetail}</span>
-              <span className="text-[10px] uppercase text-rose-300/80">
-                recorded locally — reconcile before close
-              </span>
-            </div>
-          )}
-          {!reauthNotice && !blockedDetail && queueHealth.oldestPendingAgeMs > 5 * 60_000 && (
-            <div className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs text-zinc-300">
-              {queueHealth.pending} action(s) waiting for the server — oldest has been queued for{' '}
-              {Math.round(queueHealth.oldestPendingAgeMs / 60000)} min.
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Main Screen Content */}
-      <main className="flex-1 overflow-hidden flex flex-col">
+      }
+      banner={
+        hasSyncBanner ? (
+          <div className="flex flex-col gap-1.5">
+            {reauthNotice && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-[var(--fy-amber-bg)] px-4 py-2 text-xs text-[var(--fy-amber)]">
+                <span className="font-semibold">{reauthNotice}</span>
+                <button
+                  type="button"
+                  onClick={handleRetryBlocked}
+                  className="fy-primary rounded-full px-3 py-1.5 text-[11px] font-bold uppercase"
+                >
+                  Resume sync
+                </button>
+              </div>
+            )}
+            {blockedDetail && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-[var(--fy-rose-bg)] px-4 py-2 text-xs text-[var(--fy-rose)]">
+                <span className="font-semibold">{blockedDetail}</span>
+                <span className="text-[10px] uppercase opacity-80">recorded locally — reconcile before close</span>
+              </div>
+            )}
+            {!reauthNotice && !blockedDetail && queueHealth.oldestPendingAgeMs > 5 * 60_000 && (
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-2 text-xs text-[var(--muted-foreground)]">
+                {queueHealth.pending} action(s) waiting for the server — oldest queued for{' '}
+                {Math.round(queueHealth.oldestPendingAgeMs / 60000)} min.
+              </div>
+            )}
+          </div>
+        ) : undefined
+      }
+    >
+      <div className="flex h-full min-h-0 flex-col">
         {activeTab === 'ONLINE_ORDERS' && (
           <OnlineOrdersScreen
             orders={orders}
@@ -638,8 +539,8 @@ export const PosApp: React.FC = () => {
         {activeTab === 'MENU_STOCK' && (
           <MenuStockScreen restaurantId={restaurantId} />
         )}
-      </main>
-    </div>
+      </div>
+    </FernlyAppShell>
   );
 };
 
