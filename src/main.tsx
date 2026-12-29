@@ -18,6 +18,9 @@ import { markPerf, markPerfOnce } from '@/lib/perfMarks';
 import { trackEvent } from '@/telemetry';
 import '@/styles/globals.css';
 import { initTheme } from '@/features/theme/themeService';
+import { installChunkLoadRecovery } from '@/lib/chunkLoadRecovery';
+
+installChunkLoadRecovery();
 
 if (isNativePlatform()) {
   (window as Window & { __SKIP_SPLASH__?: boolean }).__SKIP_SPLASH__ = true;
