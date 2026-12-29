@@ -418,13 +418,14 @@ export function ConsumerAssistantSheet({
             </div>
           )}
 
-          {/* Compact language pills (EN, TE, HI) */}
+          {/* Compact language pills (EN, TE, HI, MR) */}
           {voiceEnabled && (
-            <div className="hidden items-center gap-1 sm:flex" role="radiogroup" aria-label="Voice Language">
+            <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Voice Language">
               {[
                 { id: 'en-IN', label: 'EN' },
                 { id: 'te-IN', label: 'తెలుగు' },
                 { id: 'hi-IN', label: 'हिंदी' },
+                { id: 'mr-IN', label: 'मराठी' },
               ].map((l) => (
                 <button
                   key={l.id}

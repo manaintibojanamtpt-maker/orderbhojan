@@ -136,7 +136,7 @@ describe('OrderBhojan Animated Delivery Rider & Tracking Experience', () => {
     assert.match(timelineHtml, /Delivery partner assigned/);
 
     const viteConfig = readFileSync(join(process.cwd(), 'vite.config.ts'), 'utf8');
-    assert.match(viteConfig, /orderbhojan-pwa-v18/);
-    assert.doesNotMatch(viteConfig, /orderbhojan-pwa-v17/);
+    assert.match(viteConfig, /orderbhojan-pwa-v19/);
+    assert.doesNotMatch(viteConfig, /orderbhojan-pwa-v18/);
   });
 });

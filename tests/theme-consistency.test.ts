@@ -55,9 +55,9 @@ describe('OrderBhojan cross-device theme consistency contracts', () => {
       };
     });
 
-    it('defaults stored theme to system when unset', async () => {
+    it('defaults stored theme to dark when unset', async () => {
       const { getStoredTheme } = await import('../src/features/theme/themeService.ts');
-      assert.equal(getStoredTheme(), 'system');
+      assert.equal(getStoredTheme(), 'dark');
     });
 
     it('resolves explicit light and dark themes correctly', async () => {

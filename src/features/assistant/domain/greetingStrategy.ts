@@ -6,11 +6,12 @@ export interface GreetingMessageResult {
   language: string;
 }
 
-export function resolveLanguageCode(lang?: string): 'te-IN' | 'hi-IN' | 'en-IN' {
+export function resolveLanguageCode(lang?: string): 'te-IN' | 'hi-IN' | 'mr-IN' | 'en-IN' {
   if (!lang) return 'en-IN';
   const lower = lang.toLowerCase();
   if (lower.startsWith('te')) return 'te-IN';
   if (lower.startsWith('hi')) return 'hi-IN';
+  if (lower.startsWith('mr')) return 'mr-IN';
   return 'en-IN';
 }
 
@@ -55,6 +56,23 @@ export function getGreetingMessage(
       }
       const text = 'नमस्ते! OrderBhojan में आपका स्वागत है। आपको क्या खाना है, माइक दबाकर बताएं — मैं ऑर्डर करने में मदद करूँगा।';
       return { text, spokenText: text, language: 'hi-IN' };
+    }
+
+    case 'mr-IN': {
+      if (contextType === 'returning_cart') {
+        const text = 'नमस्कार! तुमच्या कार्टमध्ये पदार्थ तयार आहेत. ऑर्डर कन्फर्म करायची का अजून काही जोडायचे?';
+        return { text, spokenText: text, language: 'mr-IN' };
+      }
+      if (contextType === 'kitchen' && cleanName) {
+        const text = `${cleanName} मध्ये स्वागत आहे! आज येथून काय ऑर्डर करायचे? माइक दाबून सांगा.`;
+        return { text, spokenText: text, language: 'mr-IN' };
+      }
+      if (contextType === 'general_returning') {
+        const text = 'नमस्कार! पुन्हा स्वागत आहे. आज तुम्हाला कोणते घरगुती जेवण हवे आहे ते माइक दाबून सांगा.';
+        return { text, spokenText: text, language: 'mr-IN' };
+      }
+      const text = 'नमस्कार! OrderBhojan मध्ये स्वागत आहे. तुम्हाला काय खायचे आहे ते माइक दाबून सांगा — मी ऑर्डर करण्यात मदत करेन.';
+      return { text, spokenText: text, language: 'mr-IN' };
     }
 
     case 'en-IN':

@@ -15,6 +15,7 @@ import { getMarketplaceAuthTokenProvider } from '@/marketplace-api';
 import { createStreamingAudioPlayer, type StreamingAudioPlayer } from './streamingAudioPlayer';
 
 export interface RealtimeVoiceEvents {
+  language?: string;
   onReady?: (info: { sessionId: string; provider: string; streaming: boolean }) => void;
   onPartialTranscript?: (data: { transcript: string; language?: string; isFinal?: boolean }) => void;
   onFinalTranscript?: (data: { transcript: string; language?: string; isFinal?: boolean }) => void;
@@ -226,6 +227,9 @@ export class RealtimeVoiceSession {
         this.socket = io(this.baseUrl, {
           path: '/api/voice/stream',
           auth: { token },
+          query: {
+            lang: this.events.language || 'en-IN',
+          },
           transports: ['websocket', 'polling'],
           timeout: 8000,
           reconnection: true,
@@ -254,6 +258,11 @@ export class RealtimeVoiceSession {
 
         this.socket.on('voice:ready', (data) => {
           this.events.onReady?.(data);
+          if (data && data.streaming === false) {
+            this.disconnect();
+            resolve(false);
+            return;
+          }
           resolve(true);
         });
 
@@ -309,6 +318,15 @@ export class RealtimeVoiceSession {
         this.socket.on('connect_error', (err) => {
           this.events.onError?.({ code: 'CONNECT_ERROR', message: err.message });
           resolve(false);
+        });
+
+        this.socket.on('disconnect', (reason) => {
+          if (this.isRecording && reason !== 'io client disconnect') {
+            this.events.onError?.({
+              code: 'DISCONNECTED',
+              message: 'Voice connection interrupted. Please try again.',
+            });
+          }
         });
       } catch (err: any) {
         this.events.onError?.({ code: 'INIT_ERROR', message: err?.message || 'Failed to connect' });

@@ -163,6 +163,7 @@ export function useVoiceStt() {
             let sessionRejecter: ((err: any) => void) | null = null;
 
             const session = createRealtimeVoiceClient({
+              language: lang,
               onPartialTranscript: (data) => {
                 if (sessionLive() && data.transcript) {
                   onInterim?.(data.transcript);

@@ -25,7 +25,7 @@ export function useVoiceTts() {
       let targetLang = lang || voiceLanguage;
       if (/[\u0C00-\u0C7F]/.test(spoken)) {
         targetLang = 'te-IN';
-      } else if (/[\u0900-\u097F]/.test(spoken)) {
+      } else if (/[\u0900-\u097F]/.test(spoken) && !targetLang.toLowerCase().startsWith('mr')) {
         targetLang = 'hi-IN';
       }
 

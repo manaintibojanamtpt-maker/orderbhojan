@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:marketing": "vite --config storefront-vite.config.ts --host 0.0.0.0 --port 5175",
-    "prebuild": "npm run build --prefix packages/marketplace-contracts && node scripts/link-storefront-peer-deps.mjs",
+    "prebuild": "node scripts/write-build-info.mjs && npm run build --prefix packages/marketplace-contracts && node scripts/link-storefront-peer-deps.mjs",
     "build": "tsc --noEmit && vite build",
     "build:marketing": "vite build --config storefront-vite.config.ts",
     "preview": "vite preview",
