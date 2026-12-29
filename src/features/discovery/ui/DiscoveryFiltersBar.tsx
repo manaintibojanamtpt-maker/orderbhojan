@@ -179,7 +179,7 @@ export function DiscoveryFiltersBar() {
 
   return (
     <section className="space-y-3" aria-label="Restaurant filters">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <ControlPill
           active={activeFilterCount > 0}
           onClick={() => setFiltersOpen(true)}
@@ -202,6 +202,44 @@ export function DiscoveryFiltersBar() {
         >
           {sortLabel}
         </ControlPill>
+
+        <div
+          className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] p-0.5"
+          role="group"
+          aria-label="Dietary preference"
+        >
+          {(
+            [
+              { id: 'both', label: 'All', dot: null },
+              { id: 'pure_veg', label: 'Veg', dot: '#22C55E' },
+              { id: 'non_veg', label: 'Non-Veg', dot: '#EF4444' },
+            ] as const
+          ).map((opt) => {
+            const active = (filters.dietaryPreference ?? 'both') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilters({ dietaryPreference: opt.id })}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition touch-manipulation ${
+                  active
+                    ? 'bg-[#E87524] text-white'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                {opt.dot ? (
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: opt.dot }}
+                    aria-hidden
+                  />
+                ) : null}
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {activeChips.length > 0 ? (

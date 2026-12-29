@@ -39,6 +39,7 @@ export interface MarketplaceDiscoveryHeroViewProps {
   readonly brandAccent?: string;
   readonly onSearchIconClick?: () => void;
   readonly onProfileIconClick?: () => void;
+  readonly hideTopBar?: boolean;
 }
 
 function slideIsOffer(slide: MarketplaceDiscoveryHeroSlide | undefined): boolean {
@@ -60,6 +61,7 @@ function CompactDiscoveryHero({
   brandAccent = 'Bhojan',
   onSearchIconClick,
   onProfileIconClick,
+  hideTopBar = false,
 }: MarketplaceDiscoveryHeroViewProps) {
   const activeSlide = slides[activeIndex] ?? slides[0];
   const isOfferSlide = slideIsOffer(activeSlide);
@@ -73,41 +75,47 @@ function CompactDiscoveryHero({
       <div
         className="mx-auto max-w-5xl px-4 sm:px-6"
         style={{
-          paddingTop: 'calc(0.75rem + max(env(safe-area-inset-top, 0px), var(--ob-safe-top, 0px)))',
+          paddingTop: hideTopBar
+            ? '0.75rem'
+            : 'calc(0.75rem + max(env(safe-area-inset-top, 0px), var(--ob-safe-top, 0px)))',
         }}
       >
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="ds-discovery-hero__brand text-[1.35rem] font-extrabold tracking-tight text-[var(--ob-text-primary)]">
-            {brandName}
-            <span className="text-[#f4a261]">{brandAccent}</span>
-          </h1>
-          <div className="flex items-center gap-2">
-            {onSearchIconClick ? (
-              <button
-                type="button"
-                onClick={onSearchIconClick}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ob-border)] text-[var(--ob-text-secondary)] transition hover:border-[var(--ob-brand)] hover:text-[var(--ob-text-primary)] touch-manipulation"
-                aria-label="Search"
-              >
-                <Search className="h-4 w-4" aria-hidden />
-              </button>
-            ) : null}
-            {onProfileIconClick ? (
-              <button
-                type="button"
-                onClick={onProfileIconClick}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ob-border)] text-[var(--ob-text-secondary)] transition hover:border-[var(--ob-brand)] hover:text-[var(--ob-text-primary)] touch-manipulation"
-                aria-label="Profile"
-              >
-                <User className="h-4 w-4" aria-hidden />
-              </button>
-            ) : null}
-          </div>
-        </div>
+        {!hideTopBar ? (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="ds-discovery-hero__brand text-[1.35rem] font-extrabold tracking-tight text-[var(--ob-text-primary)]">
+                {brandName}
+                <span className="text-[#f4a261]">{brandAccent}</span>
+              </h1>
+              <div className="flex items-center gap-2">
+                {onSearchIconClick ? (
+                  <button
+                    type="button"
+                    onClick={onSearchIconClick}
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ob-border)] text-[var(--ob-text-secondary)] transition hover:border-[var(--ob-brand)] hover:text-[var(--ob-text-primary)] touch-manipulation"
+                    aria-label="Search"
+                  >
+                    <Search className="h-4 w-4" aria-hidden />
+                  </button>
+                ) : null}
+                {onProfileIconClick ? (
+                  <button
+                    type="button"
+                    onClick={onProfileIconClick}
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ob-border)] text-[var(--ob-text-secondary)] transition hover:border-[var(--ob-brand)] hover:text-[var(--ob-text-primary)] touch-manipulation"
+                    aria-label="Profile"
+                  >
+                    <User className="h-4 w-4" aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+            </div>
 
-        {locationSlot ? <div className="mt-2.5">{locationSlot}</div> : null}
+            {locationSlot ? <div className="mt-2.5">{locationSlot}</div> : null}
 
-        <div className="mt-3">{searchSlot}</div>
+            <div className="mt-3">{searchSlot}</div>
+          </>
+        ) : null}
 
         <div className="ds-discovery-hero__promo relative mt-3.5 overflow-hidden rounded-[1.25rem] border border-[var(--ob-border)] bg-[var(--ob-surface)]">
           <div className="grid min-h-[8.75rem] grid-cols-[1.1fr_0.9fr]">

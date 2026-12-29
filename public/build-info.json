@@ -1,8 +1,8 @@
 {
   "application": "orderbhojan",
   "version": "0.9.0-px2",
-  "commitSha": "a2d5b21d3204d7b0b124e9bb4d85416da1ba7b7a",
-  "buildTimestampUtc": "2026-12-29T19:14:20.680Z",
+  "commitSha": "2bd64546aacb1a7b33e65a446f1e05c6428fcc2e",
+  "buildTimestampUtc": "2026-12-29T19:41:36.987Z",
   "firebaseProjectId": "orderbhojan",
   "hostingTarget": "orderbhojan",
   "pwaCacheVersion": "orderbhojan-pwa-v19"
