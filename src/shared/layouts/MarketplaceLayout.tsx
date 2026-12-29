@@ -4,6 +4,7 @@ import { useAiPostOrderFeature } from '@/features/assistant/hooks/useAiPostOrder
 import { ConsumerAssistantEntry } from '@/features/assistant/ui';
 import { PersonalizationBootstrapSync } from '@/features/assistant/ui/PersonalizationBootstrapSync';
 import {
+  OrderBhojanActiveOrderStrip,
   OrderBhojanBottomNav,
   OrderBhojanFloatingCart,
   OrderBhojanGoldenHeader,
@@ -60,6 +61,7 @@ export function MarketplaceLayout() {
         <OrderBhojanRouteTransition />
       </main>
 
+      {showChrome ? <OrderBhojanActiveOrderStrip /> : null}
       {showChrome ? <OrderBhojanBottomNav /> : null}
       {showChrome ? <OrderBhojanFloatingCart /> : null}
       {personalizationEnabled ? <PersonalizationBootstrapSync /> : null}

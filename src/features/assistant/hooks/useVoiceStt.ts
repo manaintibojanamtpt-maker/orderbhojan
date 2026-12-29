@@ -163,7 +163,7 @@ export function useVoiceStt() {
             let sessionRejecter: ((err: any) => void) | null = null;
 
             const session = createRealtimeVoiceClient({
-              language: lang,
+              language: lang === 'auto' ? undefined : lang,
               onPartialTranscript: (data) => {
                 if (sessionLive() && data.transcript) {
                   onInterim?.(data.transcript);
@@ -271,7 +271,7 @@ export function useVoiceStt() {
                 const keyterms = buildDynamicMenuKeyterms(restaurantContext, customKeyterms);
                 const gatewayResult = await transcribeAudioViaGateway({
                   audioBlob,
-                  lang: lang || 'unknown',
+                  lang: !lang || lang === 'auto' ? 'unknown' : lang,
                   keyterms,
                   restaurantId,
                   restaurantSlug,

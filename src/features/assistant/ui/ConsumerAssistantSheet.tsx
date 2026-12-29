@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Mic, Square, X, AlertCircle, Edit2, Check } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Mic, Send, Square, X, AlertCircle, Sparkles } from 'lucide-react';
 import type { CartPlanValidationResult } from '../domain/cartPlanContract';
 import type { AssistantThreadMessage } from './useAssistantConversation';
 import type { ConsumerAssistHint } from '../types';
@@ -11,7 +11,9 @@ function triggerHaptic(type: 'light' | 'medium' | 'success' | 'error' = 'light')
       else if (type === 'medium') navigator.vibrate(35);
       else if (type === 'success') navigator.vibrate([20, 40, 20]);
       else if (type === 'error') navigator.vibrate([40, 60, 40]);
-    } catch {}
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -37,10 +39,6 @@ export const POST_ORDER_STARTERS = [
   'How do I cancel this order?',
 ] as const;
 
-/**
- * 4-dot voice sparkle icon matching Zomato reference Screenshots 4 & 7,
- * styled in OrderBhojan's Warm Charcoal / Amber / Cream tokens.
- */
 export function VoiceSparkleDots({ className = '' }: { className?: string }) {
   return (
     <span
@@ -88,12 +86,14 @@ interface ConsumerAssistantSheetProps {
   readonly onGoToCheckout?: () => void;
 }
 
-/**
- * Non-Blocking Top Voice Dock (~140–170px height)
- * Replaces any blocking full-screen or bottom modal per Zomato reference screenshots.
- * Anchored at the top of the viewport with a subtle warm ambient glow,
- * leaving the underlying menu and cart 100% visible, interactive, and scrollable.
- */
+const VOICE_LANGUAGES = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'te-IN', label: 'తెలుగు' },
+  { id: 'hi-IN', label: 'हिंदी' },
+  { id: 'en-IN', label: 'English' },
+  { id: 'mr-IN', label: 'मराठी' },
+] as const;
+
 export function ConsumerAssistantSheet({
   messages,
   loading,
@@ -109,7 +109,7 @@ export function ConsumerAssistantSheet({
   voiceEnabled = false,
   voiceAvailable = false,
   assistMode = 'ordering',
-  voiceLanguage = 'en-IN',
+  voiceLanguage = 'auto',
   onVoiceLanguageChange,
   onClose,
   onSend,
@@ -124,29 +124,12 @@ export function ConsumerAssistantSheet({
   cartSubtotal = 0,
   onGoToCheckout,
 }: ConsumerAssistantSheetProps) {
-  const [isEditingTranscript, setIsEditingTranscript] = useState(false);
-  const [editDraft, setEditDraft] = useState('');
-  // Sync CSS dock height variable for underlying screen padding
+  const [textDraft, setTextDraft] = useState('');
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.style.setProperty('--ob-voice-dock-height', '155px');
-    }
-    return () => {
-      if (typeof document !== 'undefined') {
-        document.documentElement.style.removeProperty('--ob-voice-dock-height');
-      }
-    };
-  }, []);
-
-  const lastUserMessage = useMemo(
-    () => [...messages].reverse().find((m) => m.role === 'user')?.text,
-    [messages],
-  );
-
-  const lastAssistantMessage = useMemo(
-    () => [...messages].reverse().find((m) => m.role === 'assistant')?.text,
-    [messages],
-  );
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, interimTranscript]);
 
   const isThinking =
     voiceTurnPhase === 'thinking' || loading || validating || applying;
@@ -160,7 +143,6 @@ export function ConsumerAssistantSheet({
     !loading &&
     !listening;
 
-  // Active status label
   const statusLabel = isThinking
     ? 'Processing...'
     : isSpeaking
@@ -169,32 +151,18 @@ export function ConsumerAssistantSheet({
         ? 'Listening...'
         : 'Voice Ready';
 
-  // Primary text to display in top dock (max 2–3 lines)
-  let displayText = '';
-  let showSparkle = false;
+  const lastAssistantMessage = useMemo(
+    () => [...messages].reverse().find((m) => m.role === 'assistant')?.text,
+    [messages],
+  );
 
-  if (interimTranscript) {
-    displayText = interimTranscript;
-    showSparkle = true;
-  } else if (isThinking && lastUserMessage) {
-    displayText = lastUserMessage;
-    showSparkle = true;
-  } else if (lastAssistantMessage) {
-    displayText = lastAssistantMessage;
-    showSparkle = false;
-  } else if (assistMode === 'post_order') {
-    displayText =
-      'Where is my order? This chat is for triage only — it never cancels, refunds, or promises outcomes.';
-  } else {
-    displayText = 'Speak or type in Telugu, Hindi, or English';
-  }
-
-  const showStopPill = isThinking || isSpeaking;
+  const liveTranscriptText = interimTranscript || lastAssistantMessage || 'Speak or type in Telugu, Hindi, or English';
+  const showStopPill = isListening || isThinking || isSpeaking || voiceAgentActive;
 
   const handleStop = () => {
     triggerHaptic('medium');
     if (onVoiceCancel) onVoiceCancel();
-    else if (onStopVoiceAgent) onStopVoiceAgent();
+    if (onStopVoiceAgent) onStopVoiceAgent();
   };
 
   const handleMicToggle = () => {
@@ -208,192 +176,220 @@ export function ConsumerAssistantSheet({
     }
   };
 
+  const handleTextSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = textDraft.trim();
+    if (!trimmed || loading || applying) return;
+    onSend(trimmed);
+    setTextDraft('');
+  };
+
   return (
-    <header
-      className="fixed inset-x-0 top-0 z-[88] flex flex-col justify-between overflow-hidden border-b border-[var(--ob-border)] bg-[var(--ob-surface)]/98 px-4 py-3 shadow-[0_12px_36px_rgba(232,114,12,0.18)] backdrop-blur-md rounded-b-2xl transition-all"
+    <section
+      className="fixed inset-x-3 z-[88] flex flex-col overflow-hidden rounded-2xl border border-[#E8720C]/30 bg-[#120E0B]/98 text-[#FFF5E9] shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:inset-x-auto sm:right-5 sm:w-[420px]"
       style={{
-        height: '155px',
-        maxHeight: '170px',
-        minHeight: '140px',
+        bottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))',
+        maxHeight: 'min(64dvh, 520px)',
       }}
-      role="region"
-      aria-live="polite"
-      aria-label="OrderBhojan Voice Assistant"
+      role="dialog"
+      aria-modal="false"
+      aria-label="OrderBhojan Voice Agent"
       data-testid="consumer-assistant-sheet"
     >
-      {/* Top Ambient Glow Edge */}
+      {/* Top Glow */}
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-[#E8720C]/60 to-transparent"
+        className="pointer-events-none h-0.5 w-full bg-gradient-to-r from-transparent via-[#E8720C] to-transparent"
         aria-hidden="true"
       />
 
-      {/* Main Transcript / Spoken Reply Typography Region (Screenshots 1, 2, 4, 6, 7) */}
-      <div className="flex-1 overflow-hidden pt-1">
-        <div className="flex items-start justify-between gap-2">
-          {isEditingTranscript ? (
-            <div className="flex items-center gap-2 w-full">
-              <input
-                type="text"
-                value={editDraft}
-                onChange={(e) => setEditDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && editDraft.trim()) {
-                    onSend(editDraft.trim());
-                    setIsEditingTranscript(false);
-                  }
-                }}
-                className="flex-1 bg-white/10 border border-[#E8720C]/60 rounded-lg px-2.5 py-1 text-sm text-[var(--ob-text-primary)] focus:outline-none focus:ring-1 focus:ring-[#E8720C]"
-                autoFocus
-                placeholder="Type your correction..."
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (editDraft.trim()) {
-                    onSend(editDraft.trim());
-                    setIsEditingTranscript(false);
-                  }
-                }}
-                className="p-1 rounded bg-[#E8720C] text-black hover:bg-[#E8720C]/80"
-                title="Send corrected text"
+      {/* Header: OrderBhojan Voice Agent + Aparna Identity + Status + Close */}
+      <header className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#FA7A1E] to-[#E8720C] text-white shadow-[0_0_16px_rgba(232,114,12,0.45)]">
+            <Sparkles className="h-4 w-4" aria-hidden />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-bold text-[#FFF5E9]">
+              OrderBhojan Voice Agent
+            </h2>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="font-medium text-[#f4a261]">Aparna</span>
+              <span className="text-white/30">•</span>
+              <span
+                className={`inline-flex items-center gap-1 font-semibold ${
+                  isListening
+                    ? 'text-[#f4a261]'
+                    : isSpeaking
+                      ? 'text-emerald-400'
+                      : isThinking
+                        ? 'text-amber-300'
+                        : 'text-[#B8ACA0]'
+                }`}
+                data-testid="voice-dock-status"
               >
-                <Check className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsEditingTranscript(false)}
-                className="p-1 rounded bg-white/10 text-[var(--ob-text-secondary)] hover:text-white"
-                title="Cancel edit"
-              >
-                <X className="h-4 w-4" />
-              </button>
+                {isListening && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#E8720C] animate-ping" />
+                )}
+                {statusLabel}
+              </span>
             </div>
-          ) : (
-            <div
-              className="flex items-start group cursor-pointer flex-1"
-              onClick={() => {
-                if (displayText && displayText !== 'Speak or type in Telugu, Hindi, or English') {
-                  setEditDraft(displayText);
-                  setIsEditingTranscript(true);
-                }
-              }}
-              title="Tap to correct text"
-            >
-              <p
-                className="text-base font-medium leading-snug text-[var(--ob-text-primary)] line-clamp-3 md:text-lg"
-                data-testid="voice-dock-transcript"
-              >
-                {showSparkle && <VoiceSparkleDots />}
-                {displayText}
-              </p>
-              {displayText && displayText !== 'Speak or type in Telugu, Hindi, or English' && (
-                <Edit2 className="h-3.5 w-3.5 ml-2 text-[var(--ob-text-secondary)] opacity-0 group-hover:opacity-70 transition shrink-0 mt-1" />
-              )}
-            </div>
-          )}
+          </div>
+        </div>
 
-          {/* Live Floating Cart Indicator (Zomato-inspired) */}
-          {cartItemCount > 0 && !isEditingTranscript && (
+        <div className="flex items-center gap-1.5">
+          {cartItemCount > 0 && (
             <button
               type="button"
               onClick={onGoToCheckout}
-              className="flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-400 transition hover:bg-emerald-500/25 active:scale-95 shrink-0"
-              aria-label={`View cart with ${cartItemCount} items, total ₹${cartSubtotal}`}
+              className="flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
               data-testid="voice-dock-cart-pill"
             >
-              <span>🛒</span>
-              <span>{cartItemCount} • ₹{cartSubtotal}</span>
-              <span className="text-[10px] text-emerald-300 font-bold ml-0.5">Checkout →</span>
+              <span>🛒 {cartItemCount}</span>
+              <span>₹{cartSubtotal}</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              handleStop();
+              onClose();
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-[#B8ACA0] hover:bg-white/15 hover:text-white"
+            aria-label="Close voice assistant"
+            data-testid="voice-dock-close"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
         </div>
+      </header>
+
+      {/* Language Selector + Auto-Detection Indicator */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/5 bg-white/[0.02] px-3.5 py-2">
+        <div
+          className="flex flex-wrap items-center gap-1"
+          role="radiogroup"
+          aria-label="Voice Language"
+        >
+          {VOICE_LANGUAGES.map((l) => {
+            const active = voiceLanguage === l.id;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => onVoiceLanguageChange?.(l.id)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition touch-manipulation ${
+                  active
+                    ? 'bg-[#E8720C] text-white'
+                    : 'bg-white/5 text-[#B8ACA0] hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                {l.label}
+              </button>
+            );
+          })}
+        </div>
+        {voiceLanguage === 'auto' && (
+          <span className="text-[10px] font-medium text-emerald-400">
+            Auto-detect
+          </span>
+        )}
+      </div>
+
+      {/* Scrollable Conversational Transcript */}
+      <div
+        className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3 text-sm"
+        data-testid="voice-conversation-transcript"
+      >
+        {messages.length === 0 && !interimTranscript && (
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-[#B8ACA0]">
+            {assistMode === 'post_order'
+              ? 'Ask Aparna about your order status or delivery. This chat is for triage only — it never cancels, refunds, or promises outcomes.'
+              : 'Tap the orange microphone and speak in Telugu, Hindi, Marathi, or English.'}
+          </div>
+        )}
+        <span className="sr-only">
+          {'Listening continuously in Telugu, Hindi, or English. Listening for "Confirm" or next item.'}
+        </span>
+
+        {messages.map((msg) => {
+          const isUser = msg.role === 'user';
+          const isSystem = msg.role === 'system';
+          return (
+            <div
+              key={msg.id}
+              className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+            >
+              <div
+                className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed sm:text-sm ${
+                  isUser
+                    ? 'rounded-br-sm bg-[#E8720C] text-white font-medium'
+                    : isSystem
+                      ? 'border border-white/10 bg-white/[0.04] text-[#B8ACA0] italic'
+                      : 'rounded-bl-sm border border-white/10 bg-[#1B1511] text-[#FFF5E9]'
+                }`}
+              >
+                {!isUser && !isSystem && (
+                  <span className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-[#f4a261]">
+                    Aparna
+                  </span>
+                )}
+                <span>{msg.text}</span>
+              </div>
+            </div>
+          );
+        })}
+
+        {interimTranscript && (
+          <div className="flex justify-end">
+            <div
+              className="max-w-[85%] rounded-2xl rounded-br-sm border border-[#E8720C]/50 bg-[#E8720C]/20 px-3.5 py-2 text-xs text-[#FFF5E9]"
+              data-testid="voice-dock-transcript"
+            >
+              <VoiceSparkleDots />
+              <span>{interimTranscript}</span>
+            </div>
+          </div>
+        )}
+
+        {!interimTranscript && (
+          <span className="sr-only" data-testid="voice-dock-transcript">
+            {liveTranscriptText}
+          </span>
+        )}
 
         {error && (
-          <div className="mt-1 flex items-center gap-1.5 text-xs text-rose-400">
+          <div className="flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{error}</span>
+            <span className="flex-1">{error}</span>
             <button
               type="button"
               onClick={onClearError}
-              className="ml-1 text-[11px] underline opacity-80 hover:opacity-100"
+              className="underline opacity-80 hover:opacity-100"
             >
               dismiss
             </button>
           </div>
         )}
 
-        {/* Validation clarification questions */}
         {pendingValidation && pendingValidation.clarificationQuestions?.length > 0 && (
           <ul
-            className="mt-1 text-xs text-[#f4a261]"
+            className="space-y-1 rounded-xl border border-[#E8720C]/30 bg-[#E8720C]/10 px-3 py-2 text-xs text-[#f4a261]"
             data-testid="consumer-assistant-clarifications"
           >
             {pendingValidation.clarificationQuestions.map((q, i) => (
-              <li key={i} className="truncate">
-                {q}
-              </li>
+              <li key={i}>{q}</li>
             ))}
           </ul>
         )}
 
-        {/* Hidden cues for continuous multilingual listening */}
-        <span className="sr-only">
-          Listening continuously in Telugu, Hindi, or English. Listening for "Confirm" or next item.
-        </span>
-      </div>
-
-      {/* Controls & Status Row */}
-      <div className="flex shrink-0 items-center justify-between pt-2">
-        {/* Left Side: Status label & Inline [■ Stop] Pill Button (Screenshots 4 & 7) */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            {isListening && (
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#E8720C] opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#E8720C]" />
-              </span>
-            )}
-            {isSpeaking && (
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-              </span>
-            )}
-            {isThinking && (
-              <span className="h-2.5 w-2.5 rounded-full bg-[#f4a261] animate-pulse" />
-            )}
-            <span
-              className={`text-xs font-semibold tracking-wide ${
-                isListening
-                  ? 'text-[#f4a261]'
-                  : isSpeaking
-                    ? 'text-emerald-400'
-                    : isThinking
-                      ? 'text-[#f4a261]'
-                      : 'text-[var(--ob-text-secondary)]'
-              }`}
-              data-testid="voice-dock-status"
-            >
-              {statusLabel}
+        {pendingValidation && pendingValidation.proposedActions?.length > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E8720C]/40 bg-[#E8720C]/15 px-3 py-2">
+            <span className="text-xs font-medium text-[#FFF5E9]">
+              Ready to add {pendingValidation.proposedActions.length} item(s)
             </span>
-          </div>
-
-          {showStopPill && (
-            <button
-              type="button"
-              onClick={handleStop}
-              className="flex items-center gap-1.5 rounded-full border border-[#E8720C]/50 bg-[#E8720C]/15 px-3 py-1 text-xs font-semibold text-[#f4a261] transition hover:bg-[#E8720C]/25 active:scale-95 touch-manipulation"
-              aria-label="Stop current speech or processing"
-              data-testid="voice-dock-stop-pill"
-            >
-              <Square className="h-3 w-3 fill-current" />
-              <span>Stop</span>
-            </button>
-          )}
-
-          {/* Validation Confirm Chip when plan awaiting confirmation */}
-          {pendingValidation && pendingValidation.proposedActions?.length > 0 && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 disabled={!canConfirm}
@@ -403,80 +399,76 @@ export function ConsumerAssistantSheet({
                     ? 'Confirm & add to cart'
                     : 'Confirm stays disabled until the plan is validated'
                 }
-                className="flex items-center gap-1 rounded-full bg-[#E8720C] px-2.5 py-0.5 text-[11px] font-semibold text-black transition disabled:opacity-40"
+                className="rounded-full bg-[#E8720C] px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
               >
-                {applying ? 'Applying…' : 'Confirm & add to cart'}
+                {applying ? 'Adding...' : 'Confirm & add to cart'}
               </button>
               <button
                 type="button"
                 onClick={() => void onDismissPlan()}
-                title="Dismiss proposed changes"
-                className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[var(--ob-text-secondary)] hover:text-white"
+                className="rounded-full bg-white/10 px-2.5 py-1 text-xs text-[#B8ACA0] hover:text-white"
               >
                 Dismiss
               </button>
             </div>
+          </div>
+        )}
+
+        <div ref={scrollEndRef} />
+      </div>
+
+      {/* Controls Footer: Text Input + Send + Stop + Circular Orange Mic */}
+      <footer className="border-t border-white/10 bg-[#0D0A08] px-3 py-2.5">
+        <form onSubmit={handleTextSubmit} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={textDraft}
+            onChange={(e) => setTextDraft(e.target.value)}
+            placeholder="Type in Telugu, Hindi, or English..."
+            aria-label="Message Aparna"
+            className="h-10 min-w-0 flex-1 rounded-full border border-white/15 bg-white/5 px-3.5 text-xs text-[#FFF5E9] placeholder:text-[#B8ACA0]/60 focus:border-[#E8720C] focus:outline-none sm:text-sm"
+          />
+
+          <button
+            type="submit"
+            disabled={!textDraft.trim() || loading || applying}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-[#FFF5E9] transition hover:bg-white/20 disabled:opacity-40"
+            aria-label="Send message"
+          >
+            <Send className="h-4 w-4" aria-hidden />
+          </button>
+
+          {showStopPill && (
+            <button
+              type="button"
+              onClick={handleStop}
+              className="flex h-10 shrink-0 items-center gap-1 rounded-full border border-[#E8720C]/50 bg-[#E8720C]/15 px-3 text-xs font-semibold text-[#f4a261] hover:bg-[#E8720C]/25"
+              aria-label="Stop recording or speech"
+              data-testid="voice-dock-stop-pill"
+            >
+              <Square className="h-3 w-3 fill-current" aria-hidden />
+              <span>Stop</span>
+            </button>
           )}
 
-          {/* Compact language pills (EN, TE, HI, MR) */}
-          {voiceEnabled && (
-            <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Voice Language">
-              {[
-                { id: 'en-IN', label: 'EN' },
-                { id: 'te-IN', label: 'తెలుగు' },
-                { id: 'hi-IN', label: 'हिंदी' },
-                { id: 'mr-IN', label: 'मराठी' },
-              ].map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => onVoiceLanguageChange?.(l.id)}
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
-                    voiceLanguage === l.id
-                      ? 'bg-[#E8720C] text-black font-semibold'
-                      : 'bg-white/5 text-[var(--ob-text-secondary)] hover:text-white'
-                  }`}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Right Side: Circular 44x44px Mic Toggle & Circular 44x44px Close (✕) Buttons */}
-        <div className="flex items-center gap-2">
           {voiceEnabled && voiceAvailable && (
             <button
               type="button"
               onClick={handleMicToggle}
+              aria-label={isListening || voiceAgentActive ? 'Stop live voice' : 'Start live voice'}
               title="Speak your question"
-              className={`flex h-11 w-11 items-center justify-center rounded-full transition touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8720C] ${
-                isListening
-                  ? 'bg-[#E8720C] text-white shadow-[0_0_16px_rgba(232,114,12,0.6)] animate-pulse'
-                  : 'border border-[var(--ob-border)] bg-white/5 text-[var(--ob-text-primary)] hover:border-[#E8720C]/50 hover:bg-white/10'
-              }`}
-              aria-label={isListening ? 'Stop listening' : 'Start live voice'}
               data-testid="consumer-assistant-mic"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition active:scale-95 touch-manipulation ${
+                isListening || voiceAgentActive
+                  ? 'bg-[#FA7A1E] text-white shadow-[0_0_20px_rgba(250,122,30,0.65)] ring-4 ring-[#FA7A1E]/25'
+                  : 'bg-[#E8720C] text-white shadow-[0_4px_14px_rgba(232,114,12,0.45)] hover:brightness-110'
+              }`}
             >
-              <Mic className="h-5 w-5" />
+              <Mic className="h-5 w-5" aria-hidden />
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic('light');
-              onClose();
-            }}
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--ob-border)] bg-white/5 text-[var(--ob-text-secondary)] transition hover:border-white/20 hover:text-[var(--ob-text-primary)] active:scale-95 touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-            aria-label="Close voice assistant"
-            data-testid="voice-dock-close"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-      </div>
-    </header>
+        </form>
+      </footer>
+    </section>
   );
 }
