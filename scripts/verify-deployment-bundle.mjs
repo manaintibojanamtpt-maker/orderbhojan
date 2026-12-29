@@ -60,7 +60,7 @@ let checkedRelativeImports = 0;
 for (const javascriptFile of javascriptFiles) {
   const javascript = fs.readFileSync(javascriptFile, 'utf8');
   const relativeImports = javascript.matchAll(
-    /\\b(?:import|from)\\s*(?:\\(\\s*)?["'](\\.{1,2}\\/[^"']+)["']/g,
+    /\b(?:import|from)\s*(?:\(\s*)?["'](\.{1,2}\/[^"']+)["']/g,
   );
 
   for (const match of relativeImports) {
