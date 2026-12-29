@@ -1,3 +1,5 @@
+import type { OrderTrackingIllustrationStage } from './DeliveryRiderIllustration';
+
 export type TrackingTimelineIcon =
   | 'placed'
   | 'accepted'
@@ -19,11 +21,18 @@ export interface TrackingTimelineStepViewModel {
 
 export interface TrackingHeroViewModel {
   readonly statusLabel: string;
+  readonly supportingText?: string;
+  readonly illustrationStage?: OrderTrackingIllustrationStage;
+  readonly orderTypeLabel?: string;
+  readonly placedAtLabel?: string;
   readonly kitchenName?: string;
   readonly orderNumberLabel: string;
   readonly etaLabel?: string;
   readonly scheduledForLabel?: string;
   readonly prepBadgeLabel?: string;
+  readonly deliveryPartnerLabel?: string;
+  readonly riderSummary?: string;
+  readonly progressPercent?: number;
   readonly liveLabel?: string;
   readonly liveActive: boolean;
   readonly showLive: boolean;
