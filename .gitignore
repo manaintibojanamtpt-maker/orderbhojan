@@ -15,3 +15,5 @@ packages/node_modules
 validation-screenshots/
 docs/customer-milestone-evidence/
 _prod-*.js
+.firebase/
+public/build-info.json
