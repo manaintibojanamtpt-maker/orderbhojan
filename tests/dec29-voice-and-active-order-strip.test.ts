@@ -132,4 +132,13 @@ describe('December 29 Restoration: Conversational Voice Agent & Active Order Str
     assert.match(strip, /Active Order/);
     assert.match(strip, /Live/);
   });
+
+  it('anchors ConsumerAssistantFab to bottom-right and hides home category carousel on mobile only', () => {
+    const fab = readFileSync(join(root, 'src/features/assistant/ui/ConsumerAssistantFab.tsx'), 'utf8');
+    assert.match(fab, /right:\s*'max\(16px, env\(safe-area-inset-right, 0px\)\)'/);
+    assert.doesNotMatch(fab, /left:\s*'16px'/);
+
+    const home = readFileSync(join(root, 'src/features/experience/ui/home/HomeExperiencePage.tsx'), 'utf8');
+    assert.match(home, /className="hidden px-4 pt-3\.5 sm:px-6 md:block"/);
+  });
 });
