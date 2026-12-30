@@ -25,7 +25,7 @@ export function ConsumerAssistantFab({
       className="group fixed z-[85] flex h-12 w-12 items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8720C]/70"
       style={{
         right: 'max(16px, env(safe-area-inset-right, 0px))',
-        bottom: 'calc(5.25rem + max(env(safe-area-inset-bottom, 0px), var(--ob-safe-bottom, 0px)))',
+        bottom: 'calc(5.25rem + var(--ob-active-order-strip-offset, 0px) + max(env(safe-area-inset-bottom, 0px), var(--ob-safe-bottom, 0px)))',
       }}
       aria-label={
         open

@@ -63,22 +63,20 @@ export function ConsumerAssistantShell() {
         />
       ) : null}
 
-      <ConsumerAssistantFab
-        open={chat.open}
-        listening={chat.listening}
-        voiceAgentActive={chat.voiceAgentActive}
-        onToggle={() => {
-          if (chat.open) {
-            chat.setOpen(false);
-            return;
-          }
-          if (chat.voiceEnabled && chat.voiceAvailable) {
-            void chat.startVoiceAgent();
-            return;
-          }
-          chat.setOpen(true);
-        }}
-      />
+      {!chat.open ? (
+        <ConsumerAssistantFab
+          open={chat.open}
+          listening={chat.listening}
+          voiceAgentActive={chat.voiceAgentActive}
+          onToggle={() => {
+            if (chat.voiceEnabled && chat.voiceAvailable) {
+              void chat.startVoiceAgent();
+              return;
+            }
+            chat.setOpen(true);
+          }}
+        />
+      ) : null}
     </>
   );
 }

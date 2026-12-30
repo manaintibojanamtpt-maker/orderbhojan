@@ -141,4 +141,18 @@ describe('December 29 Restoration: Conversational Voice Agent & Active Order Str
     const home = readFileSync(join(root, 'src/features/experience/ui/home/HomeExperiencePage.tsx'), 'utf8');
     assert.match(home, /className="hidden px-4 pt-3\.5 sm:px-6 md:block"/);
   });
+
+  it('coordinates FAB, Voice Sheet, and Active Order Strip without collisions and hides FAB when sheet is open', () => {
+    const shell = readFileSync(join(root, 'src/features/assistant/ui/ConsumerAssistantShell.tsx'), 'utf8');
+    assert.match(shell, /\{!chat\.open \? \(/);
+
+    const fab = readFileSync(join(root, 'src/features/assistant/ui/ConsumerAssistantFab.tsx'), 'utf8');
+    assert.match(fab, /--ob-active-order-strip-offset/);
+
+    const sheet = readFileSync(join(root, 'src/features/assistant/ui/ConsumerAssistantSheet.tsx'), 'utf8');
+    assert.match(sheet, /--ob-active-order-strip-offset/);
+
+    const strip = readFileSync(join(root, 'src/presentation/shell/OrderBhojanActiveOrderStrip.tsx'), 'utf8');
+    assert.match(strip, /--ob-active-order-strip-offset/);
+  });
 });

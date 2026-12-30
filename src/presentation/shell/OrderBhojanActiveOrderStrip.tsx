@@ -156,7 +156,20 @@ export function OrderBhojanActiveOrderStrip() {
     setDismissedForStatus(readDismissedStatus(activeOrder.orderId));
   }, [activeOrder?.orderId, normalizedStatus]);
 
-  if (!activeOrder || dismissedForStatus === normalizedStatus) {
+  const visible = Boolean(activeOrder && dismissedForStatus !== normalizedStatus);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.style.setProperty(
+      '--ob-active-order-strip-offset',
+      visible ? '68px' : '0px',
+    );
+    return () => {
+      document.documentElement.style.setProperty('--ob-active-order-strip-offset', '0px');
+    };
+  }, [visible]);
+
+  if (!activeOrder || !visible) {
     return null;
   }
 

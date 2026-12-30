@@ -188,8 +188,8 @@ export function ConsumerAssistantSheet({
     <section
       className="fixed inset-x-3 z-[88] flex flex-col overflow-hidden rounded-2xl border border-[#E8720C]/30 bg-[#120E0B]/98 text-[#FFF5E9] shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:inset-x-auto sm:right-5 sm:w-[420px]"
       style={{
-        bottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))',
-        maxHeight: 'min(64dvh, 520px)',
+        bottom: 'calc(5.5rem + var(--ob-active-order-strip-offset, 0px) + max(env(safe-area-inset-bottom, 0px), var(--ob-safe-bottom, 0px)))',
+        maxHeight: 'min(56dvh, 480px)',
       }}
       role="dialog"
       aria-modal="false"
