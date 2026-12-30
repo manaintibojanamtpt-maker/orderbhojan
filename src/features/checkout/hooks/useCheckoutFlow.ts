@@ -7,6 +7,7 @@ import { cartItemCount, useCartStore } from '@/features/cart/store/cartStore';
 import { useRestaurantContextStore } from '@/features/restaurant/store/restaurantContextStore';
 import { hasReadyDeliveryLocation, useActiveLocation } from '@/features/location';
 import { runRazorpayCheckoutFlow } from '../infrastructure/razorpayCheckout';
+import { runCashfreeCheckoutFlow } from '../infrastructure/cashfreeCheckout';
 import { useCartValidation } from '@/features/cart/hooks/useCartValidation';
 import {
   buildCheckoutCartSignature,
@@ -140,7 +141,7 @@ export interface CheckoutFlowState {
   readonly upiPollMessage: string | null;
   readonly itemCount: number;
   readonly canCheckout: boolean;
-  readonly placingMethod: 'cod' | 'razorpay' | 'upi' | null;
+  readonly placingMethod: 'cod' | 'razorpay' | 'cashfree' | 'upi' | null;
   readonly quoteIsRefreshing: boolean;
   readonly quoteIsStale: boolean;
   readonly discountQuoteLoading: boolean;
@@ -165,6 +166,11 @@ export interface CheckoutFlowState {
     notificationEmail?: string,
   ) => Promise<PlacedOrderConfirmation | null>;
   placeRazorpayOrder: (
+    phone: string,
+    customerName?: string,
+    notificationEmail?: string,
+  ) => Promise<PlacedOrderConfirmation | null>;
+  placeCashfreeOrder: (
     phone: string,
     customerName?: string,
     notificationEmail?: string,
@@ -313,7 +319,7 @@ export function useCheckoutFlow(): CheckoutFlowState {
   const [upiSession, setUpiSession] = useState<UpiPaymentSession | null>(null);
   const [upiVerifying, setUpiVerifying] = useState(false);
   const [upiPollMessage, setUpiPollMessage] = useState<string | null>(null);
-  const [placingMethod, setPlacingMethod] = useState<'cod' | 'razorpay' | 'upi' | null>(null);
+  const [placingMethod, setPlacingMethod] = useState<'cod' | 'razorpay' | 'cashfree' | 'upi' | null>(null);
   const [deliveryTimeSlot, setDeliveryTimeSlot] = useState('ASAP');
   const [deliverySlotStatus, setDeliverySlotStatus] = useState<DeliverySlotStatus>('loading');
   const voiceSchedulePref = useCheckoutScheduleStore((s) => s.preference);
@@ -879,6 +885,80 @@ export function useCheckoutFlow(): CheckoutFlowState {
     [assertCanPlaceOrder, getPayload, quote?.grandTotal, sessionUser, attemptRecovery, deliveryTimeSlot, prepareQuery.dataUpdatedAt],
   );
 
+  const placeCashfreeOrder = useCallback(
+    async (phone: string, customerName?: string, notificationEmail?: string) => {
+      if (placeInFlightRef.current) return null;
+      placeInFlightRef.current = true;
+      markPerf('pay_tap', 'cashfree');
+      setPlacingMethod('cashfree');
+      setPlaceStatus('placing');
+      setPlaceError(null);
+      try {
+        assertCanPlaceOrder();
+        const resolvedEmail = notificationEmail?.trim().toLowerCase() || sessionUser?.email?.trim().toLowerCase() || null;
+        const payload = {
+          ...getPayload(),
+          paymentMethod: 'cashfree',
+          phone: phone.trim(),
+          customerName: customerName?.trim() || undefined,
+          userId: sessionUser?.uid ?? null,
+          userEmail: resolvedEmail,
+          notificationEmail: resolvedEmail,
+        };
+        const response = (await attemptRecovery.place(payload, Math.round((quote?.grandTotal ?? 0) * 100), prepareQuery.dataUpdatedAt)) as CheckoutPlaceResponse;
+        const draftId = response.draftId ?? response.orderId;
+        if (!draftId) {
+          throw new Error('Payment session is missing a draft id');
+        }
+
+        const expectedPaise = Math.round((quote?.grandTotal ?? 0) * 100);
+        const placeAmountPaise = response.amountInPaise;
+        const chargePaise =
+          typeof placeAmountPaise === 'number' && placeAmountPaise > 0
+            ? placeAmountPaise
+            : expectedPaise;
+        if (chargePaise <= 0) {
+          throw new Error('Payment amount is not ready yet. Wait for the total to update, then try again.');
+        }
+
+        const confirmed = await runCashfreeCheckoutFlow({
+          draftId,
+          userId: sessionUser?.uid ?? null,
+          orderNumber: response.orderNumber,
+        });
+
+        if (getFirebaseAuth()?.currentUser?.uid !== sessionUser?.uid) {
+          throw new Error('Account changed; check order status after signing back in.');
+        }
+        const confirmedOrderNumber = confirmed.orderNumber ?? String(response.orderNumber ?? '');
+        setOrderId(confirmed.orderId);
+        setOrderNumber(confirmedOrderNumber);
+        setPlaceStatus('success');
+        markPerf('pay_next_step', 'cashfree-success');
+        useCartStore.getState().clear();
+        persistGuestTrackingToken(confirmed.orderId, response.guestTrackingToken, response.expiresAt);
+        persistOrderDeliveryPreference(confirmed.orderId, deliveryTimeSlot);
+        return {
+          orderId: confirmed.orderId,
+          orderNumber: confirmedOrderNumber,
+        };
+      } catch (err) {
+        setPlaceStatus('error');
+        const raw = err instanceof Error ? err.message : 'Unable to complete Cashfree payment';
+        setPlaceError(
+          /failed to fetch|networkerror|load failed/i.test(raw)
+            ? 'Couldn’t open Cashfree — check your connection and try again, or use UPI / cash on delivery.'
+            : raw,
+        );
+        return null;
+      } finally {
+        placeInFlightRef.current = false;
+        setPlacingMethod(null);
+      }
+    },
+    [assertCanPlaceOrder, getPayload, quote?.grandTotal, sessionUser, attemptRecovery, deliveryTimeSlot, prepareQuery.dataUpdatedAt],
+  );
+
   const finalizeUpiPaymentSuccess = useCallback((placed: PlacedOrderConfirmation) => {
     if (getFirebaseAuth()?.currentUser?.uid !== sessionUser?.uid) return;
     upiPollAbortRef.current?.abort();
@@ -1188,6 +1268,7 @@ export function useCheckoutFlow(): CheckoutFlowState {
     prepareCheckout,
     placeCodOrder,
     placeRazorpayOrder,
+    placeCashfreeOrder,
     placeUpiOrder,
     checkUpiPayment,
     notifyKitchenUpiPaid,

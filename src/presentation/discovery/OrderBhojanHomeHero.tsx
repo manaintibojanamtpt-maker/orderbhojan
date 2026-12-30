@@ -125,6 +125,7 @@ export function OrderBhojanHomeHero() {
   return (
     <MarketplaceDiscoveryHeroView
       layout="compact"
+      hideTopBar
       brandName="Order"
       brandAccent="Bhojan"
       eyebrow={displayEyebrow}

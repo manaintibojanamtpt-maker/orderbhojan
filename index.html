@@ -46,7 +46,7 @@
       (function() {
         try {
           var p = localStorage.getItem('ob-theme-preference');
-          var t = (p === 'light' || p === 'dark') ? p : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+          var t = p === 'light' ? 'light' : 'dark';
           document.documentElement.setAttribute('data-theme', t);
           if (t === 'light') {
             document.documentElement.classList.add('theme-light');

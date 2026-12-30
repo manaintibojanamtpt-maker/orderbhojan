@@ -49,4 +49,30 @@ for (const pattern of requiredChunks) {
   console.log(`✔ Found required chunk: ${match}`);
 }
 
+// Verify every relative JavaScript import (including Vite dynamic imports) points
+// to a file in the same production bundle. This catches incomplete deployments
+// and missing lazy-route chunks before Firebase Hosting promotion.
+const javascriptFiles = assetFiles
+  .filter((file) => file.endsWith('.js'))
+  .map((file) => path.join(assetsDir, file));
+
+let checkedRelativeImports = 0;
+for (const javascriptFile of javascriptFiles) {
+  const javascript = fs.readFileSync(javascriptFile, 'utf8');
+  const relativeImports = javascript.matchAll(
+    /\b(?:import|from)\s*(?:\(\s*)?["'](\.{1,2}\/[^"']+)["']/g,
+  );
+
+  for (const match of relativeImports) {
+    const specifier = match[1];
+    const resolvedImport = path.resolve(path.dirname(javascriptFile), specifier);
+    assert.ok(
+      fs.existsSync(resolvedImport),
+      `Missing local chunk: ${path.relative(distDir, javascriptFile)} references ${specifier}`,
+    );
+    checkedRelativeImports += 1;
+  }
+}
+console.log(`✔ Verified ${checkedRelativeImports} relative JS imports across ${javascriptFiles.length} bundles`);
+
 console.log('✅ All production deployment bundle checks PASSED.');

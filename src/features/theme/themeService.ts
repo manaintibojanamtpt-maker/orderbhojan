@@ -6,14 +6,14 @@ export type ThemeMode = 'system' | 'dark' | 'light';
 const THEME_STORAGE_KEY = 'ob-theme-preference';
 
 export function getStoredTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'system';
+  if (typeof window === 'undefined') return 'dark';
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    if (saved === 'light' || saved === 'dark') return saved;
   } catch {
     // Storage access fallback
   }
-  return 'system';
+  return 'dark';
 }
 
 export function resolveEffectiveTheme(mode: ThemeMode): 'dark' | 'light' {

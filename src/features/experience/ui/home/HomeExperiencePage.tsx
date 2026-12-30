@@ -121,7 +121,7 @@ export function HomeExperiencePage() {
         ) : null}
 
         {discoveryEnabled ? (
-          <div className="px-4 pt-3.5 sm:px-6">
+          <div className="hidden px-4 pt-3.5 sm:px-6 md:block" data-testid="home-categories-desktop">
             <OrderBhojanHomeCategories compact />
           </div>
         ) : null}

@@ -355,6 +355,10 @@ export async function speakVoiceConfirmation(params: {
   let targetLang = params.lang ?? 'en-IN';
   if (/[\u0C00-\u0C7F]/.test(text) || /\b(telugu|matladu|cheyi|rendu|kavali|dosa|bhojanam|namaskaram)\b/i.test(text)) {
     targetLang = 'te-IN';
+  } else if (
+    (/\b(marathi|nako|pahije|dya|krupaya)\b/i.test(text) || (/[\u0900-\u097F]/.test(text) && targetLang.toLowerCase().startsWith('mr')))
+  ) {
+    targetLang = 'mr-IN';
   } else if (/[\u0900-\u097F]/.test(text) || /\b(hindi|namaste|chahiye|karo|batao)\b/i.test(text)) {
     targetLang = 'hi-IN';
   } else if (/[\u0B80-\u0BFF]/.test(text)) {

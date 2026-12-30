@@ -15,15 +15,15 @@ export type TrackingStepId = (typeof TRACKING_STEPS)[number]['id'];
 
 export function normalizeTrackingStatus(status: string): TrackingStepId | 'CANCELLED' | 'REJECTED' {
   const upper = status.trim().toUpperCase();
-  if (['CANCELLED', 'REJECTED', 'EXPIRED', 'FAILED_DELIVERY'].includes(upper)) return 'CANCELLED';
+  if (['CANCELLED', 'CANCELED', 'REJECTED', 'EXPIRED', 'ACCEPTANCE_EXPIRED', 'FAILED_DELIVERY'].includes(upper)) return 'CANCELLED';
   if (upper === 'PAYMENT_VERIFICATION') return 'PAYMENT_VERIFICATION';
-  if (['PENDING', 'CREATED', 'PLACED', 'PENDING_PAYMENT', 'CONFIRMED'].includes(upper)) return 'PLACED';
-  if (upper === 'ACCEPTED') return 'ACCEPTED';
-  if (['PREPARING', 'READY'].includes(upper)) return 'PREPARING';
-  if (['OUT_FOR_DELIVERY', 'DISPATCHED', 'PICKED_UP', 'COURIER_BOOKED'].includes(upper)) {
+  if (['PENDING', 'CREATED', 'PLACED', 'PENDING_PAYMENT', 'AWAITING_RESTAURANT_CONFIRMATION'].includes(upper)) return 'PLACED';
+  if (['ACCEPTED', 'CONFIRMED', 'QUEUED_FOR_PREPARATION'].includes(upper)) return 'ACCEPTED';
+  if (['PREPARING', 'PREPARATION_DELAYED', 'READY', 'READY_FOR_PICKUP'].includes(upper)) return 'PREPARING';
+  if (['OUT_FOR_DELIVERY', 'DISPATCHED', 'PICKED_UP', 'IN_TRANSIT', 'COURIER_BOOKED', 'RIDER_ASSIGNED', 'RIDER_ARRIVING', 'RIDER_ARRIVED'].includes(upper)) {
     return 'OUT_FOR_DELIVERY';
   }
-  if (upper === 'DELIVERED') return 'DELIVERED';
+  if (upper === 'DELIVERED' || upper === 'COMPLETED') return 'DELIVERED';
   return 'PLACED';
 }
 

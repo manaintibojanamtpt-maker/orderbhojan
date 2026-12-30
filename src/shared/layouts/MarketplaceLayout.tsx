@@ -4,8 +4,10 @@ import { useAiPostOrderFeature } from '@/features/assistant/hooks/useAiPostOrder
 import { ConsumerAssistantEntry } from '@/features/assistant/ui';
 import { PersonalizationBootstrapSync } from '@/features/assistant/ui/PersonalizationBootstrapSync';
 import {
+  OrderBhojanActiveOrderStrip,
   OrderBhojanBottomNav,
   OrderBhojanFloatingCart,
+  OrderBhojanGoldenHeader,
   OrderBhojanRouteTransition,
   OrderBhojanScreenHeader,
 } from '@/presentation/shell';
@@ -41,8 +43,10 @@ export function MarketplaceLayout() {
     showChrome || (onTrack && (postOrderEnabled || personalizationEnabled));
 
   return (
-    <div className="ob-app-shell ob-px2-marketplace flex h-[100dvh] flex-col bg-[var(--ob-bg,#0E0C0A)] text-[var(--ob-text-primary)]">
-      {showCompactHeader ? (
+    <div className="ob-app-shell ob-px2-marketplace flex h-[100dvh] flex-col bg-[var(--ob-bg,#090807)] text-[var(--ob-text-primary)]">
+      {onHome ? (
+        <OrderBhojanGoldenHeader />
+      ) : showCompactHeader ? (
         <OrderBhojanScreenHeader />
       ) : null}
 
@@ -57,6 +61,7 @@ export function MarketplaceLayout() {
         <OrderBhojanRouteTransition />
       </main>
 
+      {showChrome ? <OrderBhojanActiveOrderStrip /> : null}
       {showChrome ? <OrderBhojanBottomNav /> : null}
       {showChrome ? <OrderBhojanFloatingCart /> : null}
       {personalizationEnabled ? <PersonalizationBootstrapSync /> : null}

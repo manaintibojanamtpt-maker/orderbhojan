@@ -74,6 +74,7 @@ export function OrderBhojanCheckoutPage() {
     canCheckout,
     placeCodOrder,
     placeRazorpayOrder,
+    placeCashfreeOrder,
     placeUpiOrder,
     placingMethod,
     quoteIsRefreshing,
@@ -131,7 +132,7 @@ export function OrderBhojanCheckoutPage() {
   const phone = phoneOverride || sessionPhone;
   const notificationEmail = sessionEmail || emailOverride.trim().toLowerCase() || undefined;
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [lastPaymentMethod, setLastPaymentMethod] = useState<'cod' | 'razorpay' | 'upi' | null>(null);
+  const [lastPaymentMethod, setLastPaymentMethod] = useState<'cod' | 'razorpay' | 'cashfree' | 'upi' | null>(null);
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
     useState<CheckoutPaymentMethodId | null>(null);
 
@@ -146,6 +147,7 @@ export function OrderBhojanCheckoutPage() {
     !quoteReady;
   const supportsCod = paymentMethods.includes('cod');
   const supportsRazorpay = paymentMethods.includes('razorpay');
+  const supportsCashfree = paymentMethods.includes('cashfree');
   const supportsUpi = paymentMethods.includes('upi');
 
   useEffect(() => {
@@ -153,6 +155,8 @@ export function OrderBhojanCheckoutPage() {
       if (canCheckout && !isPlacing) {
         if (supportsCod) {
           void placeCodOrder(phone, undefined, notificationEmail);
+        } else if (supportsCashfree) {
+          void placeCashfreeOrder(phone, undefined, notificationEmail);
         } else if (supportsRazorpay) {
           void placeRazorpayOrder(phone, undefined, notificationEmail);
         }
@@ -160,7 +164,7 @@ export function OrderBhojanCheckoutPage() {
     };
     window.addEventListener('ob-voice-place-order', handleVoicePlaceOrder);
     return () => window.removeEventListener('ob-voice-place-order', handleVoicePlaceOrder);
-  }, [canCheckout, isPlacing, supportsCod, supportsRazorpay, placeCodOrder, placeRazorpayOrder, phone, notificationEmail]);
+  }, [canCheckout, isPlacing, supportsCod, supportsCashfree, supportsRazorpay, placeCodOrder, placeCashfreeOrder, placeRazorpayOrder, phone, notificationEmail]);
   // Show every kitchen-enabled method — UPI (owner VPA) must stay visible even when Razorpay exists.
   const paymentOptions = useMemo(() => {
     const options: {
@@ -184,6 +188,13 @@ export function OrderBhojanCheckoutPage() {
         subtitle: 'Pay cash when your order arrives',
       });
     }
+    if (supportsCashfree) {
+      options.push({
+        id: 'cashfree',
+        title: 'Pay online (Cashfree)',
+        subtitle: 'UPI, cards, net banking & wallets via Cashfree',
+      });
+    }
     if (supportsRazorpay) {
       options.push({
         id: 'razorpay',
@@ -192,7 +203,7 @@ export function OrderBhojanCheckoutPage() {
       });
     }
     return options;
-  }, [supportsCod, supportsRazorpay, supportsUpi]);
+  }, [supportsCod, supportsCashfree, supportsRazorpay, supportsUpi]);
 
   useEffect(() => {
     if (paymentOptions.length === 0) {
@@ -282,6 +293,14 @@ export function OrderBhojanCheckoutPage() {
     await placeRazorpayOrder(phone.trim(), sessionUser?.displayName ?? undefined, notificationEmail);
   };
 
+  const handlePlaceCashfree = async () => {
+    if (isPlacing) return;
+    if (!validatePhone() || !validateEmail()) return;
+    triggerHaptic('medium');
+    setLastPaymentMethod('cashfree');
+    await placeCashfreeOrder(phone.trim(), sessionUser?.displayName ?? undefined, notificationEmail);
+  };
+
   const handlePlaceUpi = async () => {
     if (isPlacing) return;
     if (!validatePhone() || !validateEmail()) return;
@@ -299,7 +318,7 @@ export function OrderBhojanCheckoutPage() {
     }
     const total = `₹${quote.grandTotal}`;
     if (selectedPaymentMethod === 'upi') return `Pay ${total} via UPI`;
-    if (selectedPaymentMethod === 'razorpay') return `Pay ${total} online`;
+    if (selectedPaymentMethod === 'cashfree' || selectedPaymentMethod === 'razorpay') return `Pay ${total} online`;
     if (selectedPaymentMethod === 'cod') return `Place order · ${total}`;
     return `Continue · ${total}`;
   }, [error, quote, quoteReady, selectedPaymentMethod]);
@@ -312,6 +331,10 @@ export function OrderBhojanCheckoutPage() {
     if (!selectedPaymentMethod) return;
     if (selectedPaymentMethod === 'upi') {
       void handlePlaceUpi();
+      return;
+    }
+    if (selectedPaymentMethod === 'cashfree') {
+      void handlePlaceCashfree();
       return;
     }
     if (selectedPaymentMethod === 'razorpay') {
