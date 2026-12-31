@@ -25,6 +25,10 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
+    esbuild: {
+      legalComments: 'none',
+      drop: ['debugger'],
+    },
     build: {
       rollupOptions: {
         output: {

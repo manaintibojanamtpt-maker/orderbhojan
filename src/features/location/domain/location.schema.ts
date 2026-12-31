@@ -24,6 +24,11 @@ export const indiaAddressSchema = z.object({
   coordinates: geoCoordinatesSchema,
   geohash: z.string().optional(),
   formattedAddress: z.string().optional(),
+  placeId: z.string().optional(),
+  source: z.enum(['google_maps', 'nominatim', 'gps', 'map_pin', 'manual']).optional(),
+  accuracyMeters: z.number().nullable().optional(),
+  verified: z.boolean().optional(),
+  updatedAt: z.string().nullable().optional(),
 });
 
 export const savedAddressInputSchema = z.object({

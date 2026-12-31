@@ -26,6 +26,11 @@ export interface IndiaAddress {
   readonly coordinates: GeoCoordinates;
   readonly geohash?: string;
   readonly formattedAddress?: string;
+  readonly placeId?: string;
+  readonly source?: 'google_maps' | 'nominatim' | 'gps' | 'map_pin' | 'manual';
+  readonly accuracyMeters?: number | null;
+  readonly verified?: boolean;
+  readonly updatedAt?: string | null;
 }
 
 export type AddressLabel = 'home' | 'work' | 'other';

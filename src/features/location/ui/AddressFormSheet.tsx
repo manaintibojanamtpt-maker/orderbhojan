@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import BottomSheet from '@bhojan/storefront-design-system/layout/BottomSheet';
 import { SoftButton } from '@bhojan/storefront-design-system/primitives/SoftButton';
 import { TextFieldView } from '@bhojan/storefront-design-system/primitives/TextFieldView';
@@ -22,7 +22,10 @@ import {
 import { useAuth } from '@/shared/providers/AuthProvider';
 import { useLocationActions } from '../hooks/useLocationActions';
 import { useActiveLocation } from '../hooks/useActiveLocation';
-import { MapPinPicker } from './MapPinPicker';
+
+const MapPinPicker = lazy(() =>
+  import('./MapPinPicker').then((m) => ({ default: m.MapPinPicker })),
+);
 
 interface AddressFormSheetProps {
   readonly open: boolean;
@@ -218,17 +221,19 @@ function AddressFormSheetContent({ onClose }: { readonly onClose: () => void }) 
         <TextFieldView label="Building / Apartment" value={building} onChange={(e) => setBuilding(e.target.value)} />
         <TextFieldView label="Landmark (optional)" value={landmark} onChange={(e) => setLandmark(e.target.value)} />
 
-        <MapPinPicker
-          coordinates={
-            coordinates ?? {
-              lat: 0,
-              lng: 0,
-              source: 'manual',
-              capturedAt: new Date().toISOString(),
+        <Suspense fallback={<div className="h-44 rounded-[1.25rem] border border-white/10 bg-white/[0.03]" />}>
+          <MapPinPicker
+            coordinates={
+              coordinates ?? {
+                lat: 0,
+                lng: 0,
+                source: 'manual',
+                capturedAt: new Date().toISOString(),
+              }
             }
-          }
-          onChange={setCoordinates}
-        />
+            onChange={setCoordinates}
+          />
+        </Suspense>
 
         {!coordinates ? (
           <SoftButton type="button" tone="secondary" fullWidth onClick={() => void requestCurrentLocation()}>

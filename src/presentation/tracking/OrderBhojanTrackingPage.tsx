@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { MarketplaceUxStateView } from '@bhojan/storefront-design-system/marketplace/MarketplaceUxStateView';
 import { TransactionalPageShell } from '@bhojan/storefront-design-system/cart/TransactionalPageShell';
@@ -28,6 +28,10 @@ import {
   mapTrackingTimelineSteps,
 } from './mapTrackingViews';
 import { OrderBhojanOrderFeedbackPanel } from './OrderBhojanOrderFeedbackPanel';
+
+const TrackingRouteMap = lazy(() =>
+  import('./TrackingRouteMap').then((m) => ({ default: m.TrackingRouteMap })),
+);
 
 export function OrderBhojanTrackingPage() {
   const navigate = useNavigate();
@@ -201,13 +205,23 @@ export function OrderBhojanTrackingPage() {
         onCloseInvoice={() => setInvoiceOpen(false)}
         onPrintInvoice={() => window.print()}
         feedbackSlot={
-          tracking.feedback ? (
-            <OrderBhojanOrderFeedbackPanel
-              orderId={tracking.orderId}
-              feedback={tracking.feedback}
-              onSubmitted={() => void trackingQuery.refetch()}
-            />
-          ) : null
+          <>
+            <Suspense fallback={null}>
+              <TrackingRouteMap
+                kitchen={tracking.delivery?.kitchenLocation}
+                customer={tracking.delivery?.customerLocation}
+                rider={tracking.delivery?.riderLocation}
+                tenantId={tracking.restaurant?.slug}
+              />
+            </Suspense>
+            {tracking.feedback ? (
+              <OrderBhojanOrderFeedbackPanel
+                orderId={tracking.orderId}
+                feedback={tracking.feedback}
+                onSubmitted={() => void trackingQuery.refetch()}
+              />
+            ) : null}
+          </>
         }
         showReorder={Boolean(tracking.reorder)}
         reorderLabel={reorderBusy ? 'Adding to cart…' : 'Reorder same items'}

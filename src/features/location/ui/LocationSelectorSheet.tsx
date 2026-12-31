@@ -1,5 +1,5 @@
-import { Clock3, LocateFixed } from 'lucide-react';
-import { useEffect, useState, type MouseEvent } from 'react';
+import { Clock3, LocateFixed, MapPin } from 'lucide-react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import BottomSheet from '@bhojan/storefront-design-system/layout/BottomSheet';
 import { GlassCard } from '@bhojan/storefront-design-system/primitives/GlassCard';
@@ -13,6 +13,11 @@ import { useLocationUiState } from '../hooks/useActiveLocation';
 import { useLocationSessionStore } from '../store/locationSessionStore';
 import { persistAuthReturnTo } from '@/features/auth/domain/authReturnTo';
 import { LOCATION_ERROR_CODES } from '../domain/location.errors';
+import {
+  autocompleteLocation,
+  fetchPlaceDetails,
+  type AutocompletePredictionDto,
+} from '../infrastructure/marketplaceLocationClient';
 import { AddressFormSheet } from './AddressFormSheet';
 
 export function LocationSelectorSheet() {
@@ -36,6 +41,83 @@ export function LocationSelectorSheet() {
   const [search, setSearch] = useState('');
   const [manualFormOpen, setManualFormOpen] = useState(false);
   const [addressSyncFailed, setAddressSyncFailed] = useState(false);
+  const [predictions, setPredictions] = useState<AutocompletePredictionDto[]>([]);
+  const [autocompleteBusy, setAutocompleteBusy] = useState(false);
+  const sessionTokenRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `sess-${Date.now()}`,
+  );
+  const { setManualSession } = useLocationActions();
+
+  useEffect(() => {
+    const query = search.trim();
+    if (!open || query.length < 3) {
+      setPredictions([]);
+      return;
+    }
+    let cancelled = false;
+    setAutocompleteBusy(true);
+    const timer = window.setTimeout(() => {
+      void autocompleteLocation({
+        query,
+        sessionToken: sessionTokenRef.current,
+        lat: active?.coordinates.lat,
+        lng: active?.coordinates.lng,
+      })
+        .then((res) => {
+          if (!cancelled) setPredictions(res.predictions);
+        })
+        .catch(() => {
+          if (!cancelled) setPredictions([]);
+        })
+        .finally(() => {
+          if (!cancelled) setAutocompleteBusy(false);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, search, active?.coordinates.lat, active?.coordinates.lng]);
+
+  const handleSelectPrediction = async (prediction: AutocompletePredictionDto) => {
+    try {
+      if (prediction.placeId.startsWith('nominatim:')) {
+        const coordsPart = prediction.placeId.replace('nominatim:', '').split(',');
+        const lat = Number(coordsPart[0]);
+        const lng = Number(coordsPart[1]);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          await setManualSession(
+            { lat, lng, source: 'geocode', capturedAt: new Date().toISOString() },
+            prediction.fullText,
+          );
+          closeSelector();
+          return;
+        }
+      }
+      const details = await fetchPlaceDetails({
+        placeId: prediction.placeId,
+        sessionToken: sessionTokenRef.current,
+      });
+      sessionTokenRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `sess-${Date.now()}`;
+      await setManualSession(
+        {
+          lat: details.coordinates.lat,
+          lng: details.coordinates.lng,
+          source: 'geocode',
+          capturedAt: new Date().toISOString(),
+        },
+        details.formattedAddress || prediction.fullText,
+      );
+      closeSelector();
+    } catch {
+      openManualAddressForm();
+    }
+  };
 
   useEffect(() => {
     if (!open || !isAuthenticated) {
@@ -76,10 +158,33 @@ export function LocationSelectorSheet() {
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search saved addresses"
+            placeholder="Search area, street, landmark, or saved address"
             aria-label="Search addresses"
             className="w-full rounded-[1.25rem] border border-white/10 bg-white/[0.04] px-4 py-3 text-base text-white outline-none placeholder:text-white/55 focus:border-[#E8720C]/50"
           />
+
+          {autocompleteBusy && search.trim().length >= 3 ? (
+            <p className="text-xs text-white/55">Searching places…</p>
+          ) : null}
+
+          {predictions.length > 0 ? (
+            <section className="flex flex-col gap-1.5" aria-label="Address suggestions">
+              <p className="text-xs font-semibold uppercase tracking-wide text-white/60">Suggestions</p>
+              {predictions.map((p) => (
+                <SoftButton
+                  key={p.placeId}
+                  type="button"
+                  tone="ghost"
+                  fullWidth
+                  className="!justify-start min-h-11 touch-manipulation text-left"
+                  onClick={() => void handleSelectPrediction(p)}
+                >
+                  <MapPin className="h-4 w-4 shrink-0 text-[#E8720C]" aria-hidden />
+                  <span className="truncate">{p.fullText}</span>
+                </SoftButton>
+              ))}
+            </section>
+          ) : null}
 
           <SoftButton
             type="button"

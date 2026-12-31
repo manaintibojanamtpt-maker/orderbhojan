@@ -173,6 +173,9 @@ export interface OrderTrackingResponse {
     readonly trackingUrl?: string;
     readonly riderName?: string;
     readonly riderPhone?: string;
+    readonly riderLocation?: { readonly lat: number; readonly lng: number };
+    readonly kitchenLocation?: { readonly lat: number; readonly lng: number; readonly label?: string };
+    readonly customerLocation?: { readonly lat: number; readonly lng: number; readonly label?: string };
   };
   readonly invoice?: {
     readonly orderNumber: string;
