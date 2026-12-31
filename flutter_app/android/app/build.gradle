@@ -24,6 +24,15 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withReader('UTF-8') { reader ->
+        keystoreProperties.load(reader)
+    }
+}
+def hasUploadSigning = (keystoreProperties.getProperty('storeFile') ?: System.getenv('UPLOAD_STORE_FILE')) != null
+
 android {
     namespace "com.bhojanos.customer"
     compileSdk 36
@@ -52,11 +61,28 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = localProperties.getProperty('MAPS_API_KEY') ?: System.getenv('GMAPS_ORDERBHOJAN_ANDROID') ?: ""
     }
 
+    signingConfigs {
+        if (hasUploadSigning) {
+            release {
+                storeFile file(keystoreProperties.getProperty('storeFile') ?: System.getenv('UPLOAD_STORE_FILE'))
+                storePassword keystoreProperties.getProperty('storePassword') ?: System.getenv('UPLOAD_STORE_PASSWORD')
+                keyAlias keystoreProperties.getProperty('keyAlias') ?: System.getenv('UPLOAD_KEY_ALIAS')
+                keyPassword keystoreProperties.getProperty('keyPassword') ?: System.getenv('UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
-            minifyEnabled false
-            shrinkResources false
+            // Never sign Play Store release with debug credentials; requires key.properties or UPLOAD_* env vars.
+            if (hasUploadSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled true
+            shrinkResources true
+            ndk {
+                abiFilters 'armeabi-v7a', 'arm64-v8a'
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
