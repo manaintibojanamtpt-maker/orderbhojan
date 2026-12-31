@@ -20,6 +20,36 @@ abstract class BhojanColors {
   static const Color terracottaContainer =
       Color(0xFFF8EDE8); // Soft Terracotta Tint
 
+  // Fresh Olive & Forest Green Reference Palette (Food Delivery UI Specs)
+  static const Color oliveGreen = Color(0xFF5B9E3A); // Fresh Olive Green
+  static const Color freshLime = Color(0xFF7CB844); // Vibrant Lime Green Accent
+  static const Color vibrantGreen = Color(0xFF6DAF3F); // Active Green Button/CTA
+  static const Color deepForest = Color(0xFF1B3B22); // Deep Forest Green Header
+  static const Color lightGreenWash = Color(0xFFF0F7EC); // Subtle Green Tint
+  static const Color softCard = Color(0xFFF8FAF6); // Soft Card Surface
+
+  // Signature Gradients
+  static const LinearGradient heroGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      Color(0xFF1B3B22),
+      Color(0xFF2E5A27),
+      Color(0xFF5B9E3A),
+      Color(0xFF6DAF3F),
+    ],
+  );
+
+  static const LinearGradient buttonGradient = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [
+      Color(0xFF2E5A27),
+      Color(0xFF5B9E3A),
+      Color(0xFF6DAF3F),
+    ],
+  );
+
   // Dietary Indicators (FSSAI Aligned)
   static const Color vegGreen =
       Color(0xFF39734B); // Natural Heritage Green (Pure Veg)

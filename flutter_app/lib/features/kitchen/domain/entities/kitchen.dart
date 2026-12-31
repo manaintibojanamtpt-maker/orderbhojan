@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'dietary_classification.dart';
 
 class Kitchen extends Equatable {
   final String id;
@@ -15,6 +16,7 @@ class Kitchen extends Equatable {
   final int minOrder;
   final bool isOpen;
   final bool isPureVeg;
+  final KitchenDietaryType dietaryType;
   final bool isHomeKitchen;
   final String? chefName;
   final String? offer;
@@ -36,6 +38,7 @@ class Kitchen extends Equatable {
   final int? additionalFeePerKm;
   final String? upiVpa;
   final String? upiPayeeName;
+  final String? phone;
 
   const Kitchen({
     required this.id,
@@ -53,6 +56,7 @@ class Kitchen extends Equatable {
     this.minOrder = 99,
     this.isOpen = true,
     this.isPureVeg = false,
+    KitchenDietaryType? dietaryType,
     this.isHomeKitchen = true,
     this.chefName,
     this.offer,
@@ -74,12 +78,33 @@ class Kitchen extends Equatable {
     this.additionalFeePerKm,
     this.upiVpa,
     this.upiPayeeName,
-  });
+    this.phone,
+  }) : dietaryType = dietaryType ??
+            (isPureVeg ? KitchenDietaryType.pureVeg : KitchenDietaryType.unknown);
+
+  /// Fails closed: returns true ONLY when the kitchen is authoritatively
+  /// classified as [KitchenDietaryType.pureVeg]. Mixed, non-veg, and unknown
+  /// kitchens return false.
+  bool get isStrictlyPureVeg => dietaryType == KitchenDietaryType.pureVeg;
 
   factory Kitchen.fromFirestore(Map<String, dynamic> data, String id) {
-    final rawStatus = data['openStatus'] as String? ??
-        (data['isOpen'] == false ? 'closed' : 'open');
-    final isOpen = rawStatus == 'open' || (data['isOpen'] as bool? ?? true);
+    final String todayHours =
+        data['todayHours'] as String? ?? '11:00 AM – 11:00 PM';
+
+    // Authoritative openStatus check:
+    // If explicit openStatus is provided, 'open' is required.
+    // If openStatus is 'closed' or isOpen == false, the kitchen is closed.
+    bool isOpen = true;
+    if (data['openStatus'] != null) {
+      isOpen = (data['openStatus'] as String).toLowerCase() == 'open';
+    } else if (data['isOpen'] != null) {
+      isOpen = data['isOpen'] == true;
+    }
+
+    // Verify against current IST time if todayHours is provided
+    if (isOpen && todayHours.isNotEmpty && !todayHours.toLowerCase().contains('closed')) {
+      isOpen = _isWithinOperatingHours(todayHours);
+    }
 
     List<String> parseGallery(dynamic raw) {
       if (raw is List) {
@@ -93,6 +118,8 @@ class Kitchen extends Equatable {
       }
       return const [];
     }
+
+    final dietaryType = DietaryClassifier.parseKitchenDietary(data);
 
     return Kitchen(
       id: id,
@@ -118,8 +145,8 @@ class Kitchen extends Equatable {
       deliveryFee: (data['deliveryFee'] as num?)?.toInt() ?? 20,
       minOrder: (data['minOrder'] as num?)?.toInt() ?? 99,
       isOpen: isOpen,
-      isPureVeg: (data['badges'] as List<dynamic>?)?.contains('pure_veg') ??
-          (data['veg'] as bool? ?? false),
+      isPureVeg: dietaryType == KitchenDietaryType.pureVeg,
+      dietaryType: dietaryType,
       isHomeKitchen: data['kitchenFormat'] == 'home_kitchen' ||
           (data['kitchenFormat'] as String? ?? '').contains('home'),
       chefName: data['chefName'] as String?,
@@ -159,6 +186,135 @@ class Kitchen extends Equatable {
     final r = maxDeliveryRadiusKm ?? 15.0;
     return distanceKm <= r;
   }
+
+  static bool _isWithinOperatingHours(String hoursStr) {
+    try {
+      final normalized = hoursStr.replaceAll('–', '-').trim();
+      final parts = normalized.split('-');
+      if (parts.length != 2) return true;
+
+      int? parseTimeToMinutes(String t) {
+        final clean = t.trim().toUpperCase();
+        final isPm = clean.endsWith('PM');
+        final isAm = clean.endsWith('AM');
+        final timeOnly = clean.replaceAll('AM', '').replaceAll('PM', '').trim();
+        final tParts = timeOnly.split(':');
+        if (tParts.isEmpty) return null;
+        int hour = int.parse(tParts[0].trim());
+        int minute = tParts.length > 1 ? int.parse(tParts[1].trim()) : 0;
+        if (isPm && hour < 12) hour += 12;
+        if (isAm && hour == 12) hour = 0;
+        return hour * 60 + minute;
+      }
+
+      final startMin = parseTimeToMinutes(parts[0]);
+      final endMin = parseTimeToMinutes(parts[1]);
+      if (startMin == null || endMin == null) return true;
+
+      // Current IST time (UTC + 5:30)
+      final nowIst =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final currentMin = nowIst.hour * 60 + nowIst.minute;
+
+      if (endMin >= startMin) {
+        return currentMin >= startMin && currentMin <= endMin;
+      } else {
+        // Crosses midnight (e.g. 9:00 AM to 12:00 AM or 1:00 AM)
+        return currentMin >= startMin || currentMin <= endMin;
+      }
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'slug': slug,
+        'description': description,
+        'rating': rating,
+        'ratingCount': ratingCount,
+        'cuisines': cuisines,
+        'etaText': etaText,
+        'distanceKm': distanceKm,
+        'priceForTwo': priceForTwo,
+        'deliveryFee': deliveryFee,
+        'minOrder': minOrder,
+        'isOpen': isOpen,
+        'isPureVeg': isPureVeg,
+        'dietaryType': dietaryType.name,
+        'isHomeKitchen': isHomeKitchen,
+        'chefName': chefName,
+        'offer': offer,
+        'imageUrl': imageUrl,
+        'logoUrl': logoUrl,
+        'gallery': gallery,
+        'todayHours': todayHours,
+        'fssaiCertified': fssaiCertified,
+        'badgeText': badgeText,
+        'address': address,
+        'lat': lat,
+        'lng': lng,
+        'gstPercent': gstPercent,
+        'packagingFee': packagingFee,
+        'baseDeliveryFee': baseDeliveryFee,
+        'freeDeliveryRadiusKm': freeDeliveryRadiusKm,
+        'baseDeliveryRadiusKm': baseDeliveryRadiusKm,
+        'maxDeliveryRadiusKm': maxDeliveryRadiusKm,
+        'additionalFeePerKm': additionalFeePerKm,
+        'upiVpa': upiVpa,
+        'upiPayeeName': upiPayeeName,
+        'phone': phone,
+      };
+
+  factory Kitchen.fromJson(Map<String, dynamic> json) => Kitchen(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        slug: json['slug'] as String? ?? '',
+        description: json['description'] as String? ?? '',
+        rating: (json['rating'] as num?)?.toDouble() ?? 4.5,
+        ratingCount: (json['ratingCount'] as num?)?.toInt() ?? 10,
+        cuisines: (json['cuisines'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        etaText: json['etaText'] as String? ?? '25-35 mins',
+        distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 2.0,
+        priceForTwo: (json['priceForTwo'] as num?)?.toInt() ?? 200,
+        deliveryFee: (json['deliveryFee'] as num?)?.toInt() ?? 20,
+        minOrder: (json['minOrder'] as num?)?.toInt() ?? 99,
+        isOpen: json['isOpen'] as bool? ?? true,
+        isPureVeg: DietaryClassifier.parseKitchenDietary(json) ==
+            KitchenDietaryType.pureVeg,
+        dietaryType: DietaryClassifier.parseKitchenDietary(json),
+        isHomeKitchen: json['isHomeKitchen'] as bool? ?? true,
+        chefName: json['chefName'] as String?,
+        offer: json['offer'] as String?,
+        imageUrl: json['imageUrl'] as String? ?? '',
+        logoUrl: json['logoUrl'] as String?,
+        gallery: (json['gallery'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        todayHours: json['todayHours'] as String? ?? '11:00 AM – 11:00 PM',
+        fssaiCertified: json['fssaiCertified'] as bool? ?? true,
+        badgeText: json['badgeText'] as String?,
+        address: json['address'] as String?,
+        lat: (json['lat'] as num?)?.toDouble(),
+        lng: (json['lng'] as num?)?.toDouble(),
+        gstPercent: (json['gstPercent'] as num?)?.toInt(),
+        packagingFee: (json['packagingFee'] as num?)?.toInt(),
+        baseDeliveryFee: (json['baseDeliveryFee'] as num?)?.toInt(),
+        freeDeliveryRadiusKm: (json['freeDeliveryRadiusKm'] as num?)?.toDouble(),
+        baseDeliveryRadiusKm: (json['baseDeliveryRadiusKm'] as num?)?.toDouble(),
+        maxDeliveryRadiusKm: (json['maxDeliveryRadiusKm'] as num?)?.toDouble(),
+        additionalFeePerKm: (json['additionalFeePerKm'] as num?)?.toInt(),
+        upiVpa: json['upiVpa'] as String?,
+        upiPayeeName: json['upiPayeeName'] as String?,
+        phone: json['phone'] as String? ??
+            json['contactPhone'] as String? ??
+            json['phoneNumber'] as String?,
+      );
 
   @override
   List<Object?> get props => [

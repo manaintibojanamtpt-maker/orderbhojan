@@ -16,6 +16,9 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dimens.dart';
 import '../../../../core/widgets/bhojan_button.dart';
 import '../../../../core/widgets/veg_badge.dart';
+import '../../../auth/presentation/bloc/auth_bloc.dart';
+import '../../../auth/presentation/bloc/auth_event.dart';
+import '../../../auth/presentation/bloc/auth_state.dart';
 import '../../../cart/presentation/bloc/cart_bloc.dart';
 import '../../../cart/presentation/bloc/cart_event.dart';
 import '../../../cart/presentation/bloc/cart_state.dart';
@@ -25,7 +28,11 @@ import '../../../kitchen/domain/entities/kitchen.dart';
 import '../../../orders/domain/entities/customer_order.dart';
 import '../../../orders/domain/repositories/orders_repository.dart';
 import '../../../orders/presentation/bloc/orders_bloc.dart';
+import '../../domain/checkout_quote_coordinator.dart';
 import '../../../orders/presentation/bloc/orders_event.dart';
+import '../../domain/delivery_schedule_helper.dart';
+import '../widgets/delivery_slot_picker_sheet.dart';
+import '../widgets/compact_checkout_footer.dart';
 
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key});
@@ -34,15 +41,26 @@ class CheckoutScreen extends StatefulWidget {
   State<CheckoutScreen> createState() => _CheckoutScreenState();
 }
 
-class _CheckoutScreenState extends State<CheckoutScreen> {
+class _CheckoutScreenState extends State<CheckoutScreen>
+    with WidgetsBindingObserver {
   static const MethodChannel _platformChannel =
       MethodChannel('com.bhojanos.customer/platform');
+  Completer<void>? _cashfreeReturnCompleter;
 
   String _selectedPayment = 'upi';
-  String _selectedSlot = 'now';
+  String _selectedDeliveryType = 'asap';
+  String _selectedSlotString = DeliveryScheduleHelper.asapSlotDefault;
+  List<String> _serverDeliverySlots = [];
+  bool _isStoreOpenFromBackend = true;
+  String? _storeClosedMessage;
+
+  bool get _isAsapSelected => DeliveryScheduleHelper.isAsapSlot(_selectedSlotString);
   int _deliveryTip = 0;
   bool _isPlacingOrder = false;
   String _selectedAddress = '';
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _phoneController = TextEditingController();
+  List<String>? _serverPaymentMethods;
   // Guest checkout attempt lifecycle. The attempt ID is persisted per device
   // and cleared only when /checkout/place returns a confirmed successful
   // response AND the canonical order has been persisted locally. Until then
@@ -56,13 +74,290 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String? _placingOrderId;
   Kitchen? _currentKitchen;
   // Authoritative backend quote from /prepare (used if available)
+  final CheckoutQuoteCoordinator _quoteCoordinator = CheckoutQuoteCoordinator();
   Map<String, dynamic>? _serverQuote;
+  bool _isCheckingServiceability = false;
+  bool _isQuoteExpired = false;
+  bool _isRefreshingQuote = false;
+  bool _isOutOfDeliveryZoneFromBackend = false;
+  String? _quoteError;
+  Timer? _serviceabilityDebounce;
+  Timer? _quoteDebounce;
 
-  bool get _isServiceable => _currentKitchen != null &&
-      (_distanceKm == null || _currentKitchen!.isServiceableAtDistance(_distanceKm!));
+  CheckoutQuoteFingerprint _currentFingerprint(CartState cartState) {
+    final coords = sl<PreferencesService>().getActiveCoordinates();
+    return CheckoutQuoteFingerprint.fromInputs(
+      kitchenId: cartState.kitchenId,
+      items: cartState.items,
+      orderType: 'delivery',
+      deliveryType: _selectedDeliveryType,
+      address: _selectedAddress,
+      lat: coords?['lat'],
+      lng: coords?['lng'],
+      promoCode: cartState.promoCode,
+    );
+  }
+
+  void _scheduleDebouncedServiceability() {
+    _serviceabilityDebounce?.cancel();
+    _serviceabilityDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) _checkLiveServiceability();
+    });
+  }
+
+  void _scheduleDebouncedQuoteRefresh() {
+    _quoteDebounce?.cancel();
+    _quoteDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) _refreshQuote();
+    });
+  }
+
+  bool get isQuoteStale {
+    if (_isQuoteExpired) return true;
+    if (_serverQuote == null) return true;
+    final expiresAtStr = _serverQuote!['expiresAt'] as String?;
+    if (expiresAtStr == null) return false;
+    final expiresAt = DateTime.tryParse(expiresAtStr);
+    if (expiresAt == null) return false;
+    return DateTime.now().toUtc().isAfter(expiresAt);
+  }
+
+  Map<String, dynamic>? _extractQuote(dynamic data) {
+    if (data is Map) {
+      if (data['value'] is Map && (data['value'] as Map)['quote'] is Map) {
+        return Map<String, dynamic>.from((data['value'] as Map)['quote'] as Map);
+      }
+      if (data['data'] is Map && (data['data'] as Map)['quote'] is Map) {
+        return Map<String, dynamic>.from((data['data'] as Map)['quote'] as Map);
+      }
+      if (data['quote'] is Map) {
+        return Map<String, dynamic>.from(data['quote'] as Map);
+      }
+    }
+    return null;
+  }
+
+  List<String>? _extractPaymentMethods(dynamic data) {
+    if (data is Map) {
+      dynamic list;
+      if (data['value'] is Map && (data['value'] as Map)['paymentMethods'] is List) {
+        list = (data['value'] as Map)['paymentMethods'];
+      } else if (data['data'] is Map && (data['data'] as Map)['paymentMethods'] is List) {
+        list = (data['data'] as Map)['paymentMethods'];
+      } else if (data['paymentMethods'] is List) {
+        list = data['paymentMethods'];
+      }
+      if (list is List) {
+        return list.map((e) => e.toString().toLowerCase()).toList();
+      }
+    }
+    return null;
+  }
+
+  void _extractScheduling(dynamic data) {
+    if (data is Map) {
+      dynamic val;
+      if (data['value'] is Map) {
+        val = data['value'];
+      } else if (data['data'] is Map) {
+        val = data['data'];
+      } else {
+        val = data;
+      }
+      if (val is Map && val['scheduling'] is Map) {
+        final sched = Map<String, dynamic>.from(val['scheduling'] as Map);
+        final bool open = sched['isStoreOpen'] as bool? ?? true;
+        final slots = (sched['deliverySlots'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            [];
+        final closedMsg = sched['closedMessage'] as String?;
+        if (mounted) {
+          setState(() {
+            _isStoreOpenFromBackend = open;
+            _storeClosedMessage = closedMsg;
+            _serverDeliverySlots = slots;
+            if (!open || !slots.any(DeliveryScheduleHelper.isAsapSlot)) {
+              _selectedDeliveryType = 'scheduled';
+              final validScheduled = slots
+                  .where((s) => !DeliveryScheduleHelper.isAsapSlot(s))
+                  .toList();
+              if (validScheduled.isNotEmpty &&
+                  (DeliveryScheduleHelper.isAsapSlot(_selectedSlotString) ||
+                      !slots.contains(_selectedSlotString))) {
+                _selectedSlotString = validScheduled.first;
+              }
+            }
+          });
+        }
+      }
+    }
+  }
+
+  Future<void> _refreshQuote() async {
+    final cartState = context.read<CartBloc>().state;
+    final kitchenId = (_currentKitchen?.id ?? cartState.kitchenId ?? '').trim();
+    if (kitchenId.isEmpty || cartState.isEmpty) return;
+
+    final requestId = _quoteCoordinator.beginRequest();
+    final requestFp = _currentFingerprint(cartState);
+    final stopwatch = Stopwatch()..start();
+    setState(() {
+      _isRefreshingQuote = true;
+      _quoteError = null;
+      _isOutOfDeliveryZoneFromBackend = false;
+    });
+    try {
+      final coords = sl<PreferencesService>().getActiveCoordinates();
+      final double? customerLat = coords?['lat'];
+      final double? customerLng = coords?['lng'];
+
+      if (customerLat == null ||
+          customerLng == null ||
+          (customerLat == 0.0 && customerLng == 0.0)) {
+        const msg =
+            'Select a delivery address with location to calculate delivery fee.';
+        _quoteCoordinator.recordFailure(requestId, msg);
+        if (mounted && requestId == _quoteCoordinator.latestRequestId) {
+          setState(() {
+            _serverQuote = null;
+            _quoteError = msg;
+          });
+        }
+        return;
+      }
+
+      final dio = sl<Dio>();
+      final response = await dio.post(
+        '/api/marketplace/checkout/prepare',
+        data: {
+          'restaurantId': kitchenId,
+          'orderType': 'delivery',
+          'deliveryType': _selectedDeliveryType,
+          'deliveryTimeSlot': _selectedSlotString,
+          if (_selectedDeliveryType == 'scheduled')
+            'scheduledFor':
+                DeliveryScheduleHelper.parseSlotToUtcIso(_selectedSlotString),
+          if (cartState.promoCode != null && cartState.promoCode!.isNotEmpty)
+            'couponCode': cartState.promoCode,
+          'deliveryAddress': {
+            'lat': customerLat,
+            'lng': customerLng,
+          },
+          'lines': cartState.items
+              .map((item) => {'itemId': item.dishId, 'quantity': item.quantity})
+              .toList(),
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 15)),
+      );
+      stopwatch.stop();
+      if (!mounted) return;
+      if (response.statusCode == 200 && response.data is Map) {
+        final q = _extractQuote(response.data);
+        final methods = _extractPaymentMethods(response.data);
+        _extractScheduling(response.data);
+        if (methods != null && methods.isNotEmpty) {
+          setState(() {
+            _serverPaymentMethods = methods;
+            final available = _getAvailablePaymentMethods(cartState.kitchenId);
+            if (available.isNotEmpty &&
+                !available.any((m) => m['id'] == _selectedPayment)) {
+              _selectedPayment = available.first['id'] as String;
+            }
+          });
+        }
+        if (q != null && CheckoutQuoteCoordinator.isValidQuoteEnvelope(q)) {
+          if (CheckoutQuoteCoordinator.isQuoteUnserviceable(q)) {
+            final decision = q['deliveryDecision'];
+            final dist = (decision is Map &&
+                    decision['serviceability'] is Map &&
+                    decision['serviceability']['distanceKm'] is num)
+                ? (decision['serviceability']['distanceKm'] as num)
+                    .toStringAsFixed(1)
+                : _distanceKm?.toStringAsFixed(1);
+            final unserviceableMsg = dist != null
+                ? 'Delivery is unavailable at $dist km. Please choose a closer address.'
+                : 'Delivery is unavailable for this address. Please choose a closer address.';
+            _quoteCoordinator.invalidate();
+            _quoteCoordinator.recordFailure(requestId, unserviceableMsg);
+            if (mounted && requestId == _quoteCoordinator.latestRequestId) {
+              setState(() {
+                _serverQuote = null;
+                _isOutOfDeliveryZoneFromBackend = true;
+                _quoteError = unserviceableMsg;
+              });
+            }
+            return;
+          }
+
+          q['expiresAt'] ??= DateTime.now()
+              .toUtc()
+              .add(const Duration(minutes: 5))
+              .toIso8601String();
+          final currentFp = _currentFingerprint(context.read<CartBloc>().state);
+          final accepted = _quoteCoordinator.acceptResponse(
+            requestId: requestId,
+            requestFingerprint: requestFp,
+            currentFingerprint: currentFp,
+            quote: q,
+            responseMs: stopwatch.elapsedMilliseconds,
+            tip: _selectedPayment == 'cod' ? _deliveryTip : 0,
+          );
+          if (accepted) {
+            setState(() {
+              _serverQuote = q;
+              _isQuoteExpired = false;
+              _isOutOfDeliveryZoneFromBackend = false;
+              _quoteError = null;
+            });
+          }
+          return;
+        }
+      }
+
+      const invalidMsg = 'Unable to confirm live pricing. Please retry.';
+      _quoteCoordinator.recordFailure(requestId, invalidMsg);
+      if (mounted && requestId == _quoteCoordinator.latestRequestId) {
+        setState(() {
+          _quoteError = invalidMsg;
+        });
+      }
+    } catch (e) {
+      debugPrint('[CheckoutScreen] Quote refresh error: $e');
+      String errMsg = 'Unable to confirm live pricing. Please retry.';
+      if (e is DioException && e.response?.data is Map) {
+        final data = e.response!.data as Map;
+        final serverErr = data['error'];
+        if (serverErr is Map && serverErr['message'] is String) {
+          errMsg = serverErr['message'] as String;
+        } else if (serverErr is String && serverErr.isNotEmpty) {
+          errMsg = serverErr;
+        }
+      }
+      _quoteCoordinator.recordFailure(requestId, errMsg);
+      if (mounted && requestId == _quoteCoordinator.latestRequestId) {
+        setState(() {
+          _quoteError = errMsg;
+        });
+      }
+    } finally {
+      if (mounted && requestId == _quoteCoordinator.latestRequestId) {
+        setState(() => _isRefreshingQuote = false);
+      }
+    }
+  }
+
+  bool get _isServiceable {
+    if (_currentKitchen == null) return true;
+    if (_distanceKm == null) return true;
+    return _currentKitchen!.isServiceableAtDistance(_distanceKm!);
+  }
   double? _distanceKm;
 
   bool get _isStoreOpenNow {
+    if (_currentKitchen != null && !_currentKitchen!.isOpen) {
+      return false;
+    }
     final nowIst =
         DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     return nowIst.hour >= 9 && nowIst.hour < 22;
@@ -71,73 +366,210 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
-    final saved = sl<PreferencesService>().getActiveAddress();
+    WidgetsBinding.instance.addObserver(this);
+    var saved = sl<PreferencesService>().getActiveAddress();
+    if (saved.isEmpty) {
+      final savedList = sl<PreferencesService>().getSavedAddresses();
+      if (savedList.isNotEmpty && savedList.first['address'] != null && savedList.first['address']!.isNotEmpty) {
+        saved = savedList.first['address']!;
+        sl<PreferencesService>().setActiveAddress(saved);
+        if (savedList.first['lat'] != null && savedList.first['lng'] != null) {
+          final slat = double.tryParse(savedList.first['lat']!);
+          final slng = double.tryParse(savedList.first['lng']!);
+          if (slat != null && slng != null && (slat != 0.0 || slng != 0.0)) {
+            sl<PreferencesService>().setActiveCoordinates(slat, slng);
+          }
+        }
+      }
+    }
     _selectedAddress = saved;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      if (user.displayName != null && user.displayName!.isNotEmpty) {
+        _nameController.text = user.displayName!;
+      }
+      if (user.phoneNumber != null && user.phoneNumber!.isNotEmpty) {
+        _phoneController.text =
+            user.phoneNumber!.replaceAll('+91', '').replaceAll(' ', '');
+      }
+    }
     if (!_isStoreOpenNow) {
-      _selectedSlot = 'scheduled';
+      _selectedDeliveryType = 'scheduled';
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkLiveServiceability();
     });
   }
 
+  @override
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final completer = _cashfreeReturnCompleter;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _serviceabilityDebounce?.cancel();
+    _quoteDebounce?.cancel();
+    _nameController.dispose();
+    _phoneController.dispose();
+    super.dispose();
+  }
+
   Future<void> _checkLiveServiceability() async {
     final cartState = context.read<CartBloc>().state;
     final kitchenId = cartState.kitchenId;
-    final userCoords = sl<PreferencesService>().getActiveCoordinates();
-    if (userCoords == null || userCoords['lat'] == null || userCoords['lng'] == null) {
-      return;
+    if (mounted) setState(() => _isCheckingServiceability = true);
+
+    // Hydrate Cart's authoritative quote immediately (before network calls)
+    // so valid pricing displays right away while kitchen/scheduling refreshes.
+    final cartQuote = cartState.serverQuote;
+    if (cartQuote != null &&
+        CheckoutQuoteCoordinator.isValidQuoteEnvelope(cartQuote) &&
+        !CheckoutQuoteCoordinator.isQuoteUnserviceable(cartQuote)) {
+      final fp = _currentFingerprint(cartState);
+      final reqId = _quoteCoordinator.beginRequest();
+      final hydrated = _quoteCoordinator.acceptResponse(
+        requestId: reqId,
+        requestFingerprint: fp,
+        currentFingerprint: fp,
+        quote: Map<String, dynamic>.from(cartQuote),
+        responseMs: 0,
+        tip: _selectedPayment == 'cod' ? _deliveryTip : 0,
+      );
+      if (hydrated && mounted) {
+        setState(() {
+          _serverQuote = Map<String, dynamic>.from(cartQuote);
+          _isQuoteExpired = false;
+          _isOutOfDeliveryZoneFromBackend = false;
+          _quoteError = null;
+        });
+      }
     }
 
-    final double customerLat = userCoords['lat']!;
-    final double customerLng = userCoords['lng']!;
-
     try {
+      // 1. Always load authoritative kitchen first
       final kitchen = await sl<KitchenRepository>().getKitchenById(kitchenId ?? '');
-      final distanceKm = _computeDistanceKm(customerLat, customerLng, kitchen);
+      if (mounted) {
+        setState(() {
+          _currentKitchen = kitchen;
+        });
+      }
+
+      // 2. Resolve coordinates specifically for _selectedAddress
+      Map<String, double>? userCoords;
+      final saved = sl<PreferencesService>().getSavedAddresses();
+      for (final s in saved) {
+        final addr = s['address'] ?? '';
+        final title = s['title'] ?? '';
+        if ((addr == _selectedAddress || title == _selectedAddress || _selectedAddress.contains(addr)) &&
+            s['lat'] != null && s['lng'] != null) {
+          final slat = double.tryParse(s['lat']!);
+          final slng = double.tryParse(s['lng']!);
+          if (slat != null && slng != null && (slat != 0.0 || slng != 0.0)) {
+            userCoords = {'lat': slat, 'lng': slng};
+            await sl<PreferencesService>().setActiveCoordinates(slat, slng);
+            break;
+          }
+        }
+      }
+
+      if (userCoords == null) {
+        final active = sl<PreferencesService>().getActiveCoordinates();
+        if (active != null &&
+            PreferencesService.isValidCoordinatePair(
+                active['lat'], active['lng'])) {
+          userCoords = active;
+        }
+      }
+
+      double? distanceKm;
+      if (userCoords != null && userCoords['lat'] != null && userCoords['lng'] != null) {
+        distanceKm = _computeDistanceKm(
+          userCoords['lat']!,
+          userCoords['lng']!,
+          kitchen,
+        );
+      } else {
+        distanceKm = kitchen?.distanceKm;
+      }
 
       if (mounted) {
         setState(() {
           _currentKitchen = kitchen;
           _distanceKm = distanceKm;
+          _isCheckingServiceability = false;
         });
+      }
+
+      if (mounted) {
+        await _refreshQuote();
       }
     } catch (e) {
       debugPrint('[CheckoutScreen] Serviceability check note: $e');
+      if (mounted) {
+        setState(() {
+          _isCheckingServiceability = false;
+        });
+        await _refreshQuote();
+      }
     }
   }
 
-  static double _computeDistanceKm(double lat1, double lng1, Kitchen? kitchen) {
-    if (kitchen?.lat == null || kitchen?.lng == null) return 0.0;
+  static double? _computeDistanceKm(double lat1, double lng1, Kitchen? kitchen) {
+    final kLat = kitchen?.lat;
+    final kLng = kitchen?.lng;
+    if (kLat == null || kLng == null || (kLat == 0.0 && kLng == 0.0)) return null;
     // Haversine approximation
     const r = 6371.0;
-    final dLat = (kitchen!.lat! - lat1) * 3.141592653589793 / 180.0;
-    final dLng = (kitchen.lng! - lng1) * 3.141592653589793 / 180.0;
+    final dLat = (kLat - lat1) * 3.141592653589793 / 180.0;
+    final dLng = (kLng - lng1) * 3.141592653589793 / 180.0;
     final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(lat1 * 3.141592653589793 / 180.0) *
-            math.cos(kitchen.lat! * 3.141592653589793 / 180.0) *
+            math.cos(kLat * 3.141592653589793 / 180.0) *
             math.sin(dLng / 2) *
             math.sin(dLng / 2);
     return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
   }
 
-  int _calculateAuthoritativeTotal(CartState cartState) {
+  int? _confirmedAuthoritativeTotal(CartState cartState) {
     if (cartState.isEmpty) return 0;
-    final dist = _distanceKm ?? cartState.distanceKm ?? 0.0;
-    final billingConfig = cartState.billingConfig;
-    final deliveryFee = billingConfig.deliveryFeeForDistance(dist);
-    final packagingFee = billingConfig.packagingFeeFor(cartState.subtotal);
-    final gstAmount = billingConfig.gstAmountOn(cartState.subtotal);
-    final total = cartState.subtotal +
-        (deliveryFee < 0 ? 0 : deliveryFee) +
-        packagingFee +
-        gstAmount -
-        cartState.effectiveDiscount +
-        _deliveryTip;
-    return total > 0 ? total : 0;
+    if (_isOutOfDeliveryZoneFromBackend) return null;
+    final currentFp = _currentFingerprint(cartState);
+    final confirmed = _quoteCoordinator.confirmed;
+    if (confirmed != null && confirmed.isValidFor(currentFp)) {
+      return confirmed.payableTotal(
+        deliveryTip: _deliveryTip,
+        isCod: _selectedPayment == 'cod',
+      );
+    }
+    if (_serverQuote != null &&
+        CheckoutQuoteCoordinator.isValidQuoteEnvelope(_serverQuote!) &&
+        !CheckoutQuoteCoordinator.isQuoteUnserviceable(_serverQuote!) &&
+        !isQuoteStale) {
+      final serverGrandTotal = (_serverQuote!['grandTotal'] as num?)?.toInt();
+      if (serverGrandTotal != null && serverGrandTotal > 0) {
+        final safeTip = _selectedPayment == 'cod' ? _deliveryTip : 0;
+        return serverGrandTotal + safeTip;
+      }
+    }
+    return null;
   }
 
   final List<Map<String, dynamic>> _paymentMethods = [
+    {
+      'id': 'cashfree',
+      'title': 'Pay online (Cashfree)',
+      'subtitle': 'UPI, cards, net banking & wallets via Cashfree',
+      'icon': Icons.lock_outline_rounded,
+      'isPopular': true,
+    },
     {
       'id': 'upi',
       'title': 'Google Pay / PhonePe / UPI',
@@ -172,7 +604,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   Widget build(BuildContext context) {
     return BlocBuilder<CartBloc, CartState>(
       builder: (context, cartState) {
-        final authoritativeTotal = _calculateAuthoritativeTotal(cartState);
+        final int? confirmedTotal = _confirmedAuthoritativeTotal(cartState);
+        final bool isQuotePending = confirmedTotal == null;
+        final bool isActivelyLoadingQuote =
+            _isCheckingServiceability || _isRefreshingQuote;
+        final bool showCalculating = isQuotePending && isActivelyLoadingQuote;
+        final bool isBackendUnserviceable =
+            !_isServiceable || _isOutOfDeliveryZoneFromBackend;
+        final bool hasQuoteError =
+            !isActivelyLoadingQuote && _quoteError != null;
+        final int authoritativeTotal = confirmedTotal ?? 0;
 
         return WillPopScope(
           onWillPop: () async {
@@ -182,7 +623,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             // remain for safe retry.
             if (shouldClearGuestCheckoutAttemptId(
               inFlight: _guestCheckoutInFlight,
-              event: GuestCheckoutAttemptEvent.abandoned,
+              event: _guestCheckoutConfirmed
+                  ? GuestCheckoutAttemptEvent.confirmedAndPersisted
+                  : GuestCheckoutAttemptEvent.abandoned,
             )) {
               unawaited(sl<PreferencesService>().clearCheckoutAttemptId());
             }
@@ -216,10 +659,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             body: cartState.isEmpty
               ? _buildEmptyState()
               : SingleChildScrollView(
-                  padding: const EdgeInsets.all(BhojanDimens.space16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      // Customer Contact Information (Name & Phone)
+                      _buildContactInfoCard(),
+                      const SizedBox(height: 20),
+
                       // Delivery Address Section
                       _buildSectionHeader(
                           'DELIVERY LOCATION', Icons.location_on),
@@ -295,7 +742,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                             () => _selectedAddress = newAddress);
                                         await sl<PreferencesService>()
                                             .setActiveAddress(newAddress);
-                                        await _checkLiveServiceability();
+                                        _scheduleDebouncedServiceability();
                                       },
                                     );
                                   },
@@ -318,7 +765,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
                             // Serviceability Banner
                             const SizedBox(height: 10),
-                            if (_currentKitchen == null) ...[
+                            if (_isCheckingServiceability && _currentKitchen == null) ...[
                               const SizedBox(
                                 height: 20,
                                 child: Center(
@@ -350,7 +797,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     Expanded(
                                       child: Text(
                                         _distanceKm != null
-                                            ? 'Outside delivery zone (${_distanceKm!.toStringAsFixed(1)} km). Max: ${_currentKitchen!.maxDeliveryRadiusKm?.toStringAsFixed(0) ?? '?'} km.'
+                                            ? 'Outside delivery zone (${_distanceKm!.toStringAsFixed(1)} km). Max: ${_currentKitchen?.maxDeliveryRadiusKm?.toStringAsFixed(0) ?? '?'} km.'
                                             : 'Checking delivery zone…',
                                         style: const TextStyle(
                                           fontSize: 11,
@@ -382,7 +829,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        'Serviceable (${_distanceKm!.toStringAsFixed(1)} km) • Delivery: ₹${cartState.deliveryFee} • ETA: ${_currentKitchen!.etaText}',
+                                        _distanceKm != null
+                                            ? 'Serviceable (${_distanceKm!.toStringAsFixed(1)} km) • Delivery: ₹${cartState.deliveryFee} • ETA: ${_currentKitchen?.etaText ?? "25-35 mins"}'
+                                            : 'Serviceable • Delivery: ₹${cartState.deliveryFee} • ETA: ${_currentKitchen?.etaText ?? "25-35 mins"}',
                                         style: const TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w600,
@@ -400,42 +849,111 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
                       const SizedBox(height: 20),
 
-                      // Delivery Slot
+                      // Delivery Slot & Timing
                       _buildSectionHeader(
                           'DELIVERY TIMING', Icons.timer_outlined),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildSlotOption(
-                              id: 'now',
-                              title: _isStoreOpenNow
-                                  ? 'Standard'
-                                  : 'Closed (ASAP)',
-                              subtitle: _isStoreOpenNow
-                                  ? '25-30 mins'
-                                  : 'Opens 9:00 AM',
-                              icon: Icons.electric_bolt_outlined,
-                              isEnabled: _isStoreOpenNow,
-                            ),
+                      InkWell(
+                        onTap: () async {
+                          final picked = await DeliverySlotPickerSheet.show(
+                            context,
+                            availableSlots: _serverDeliverySlots.isNotEmpty
+                                ? _serverDeliverySlots
+                                : [
+                                    if (_isStoreOpenNow && _isStoreOpenFromBackend)
+                                      DeliveryScheduleHelper.asapSlotDefault,
+                                    'Today, 07:30 PM - 08:00 PM',
+                                    'Tomorrow, 09:30 AM - 10:00 AM',
+                                  ],
+                            currentSlot: _selectedSlotString,
+                            isStoreOpen: _isStoreOpenFromBackend && _isStoreOpenNow,
+                            storeClosedMessage: _storeClosedMessage,
+                          );
+                          if (picked != null && picked != _selectedSlotString) {
+                            setState(() {
+                              _selectedSlotString = picked;
+                              _selectedDeliveryType = DeliveryScheduleHelper.isAsapSlot(picked)
+                                  ? 'asap'
+                                  : 'scheduled';
+                            });
+                            _scheduleDebouncedQuoteRefresh();
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: BhojanColors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: BhojanColors.outline, width: 0.8),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildSlotOption(
-                              id: 'scheduled',
-                              title: _isStoreOpenNow
-                                  ? 'Dinner Slot'
-                                  : 'Next Slot (Tomorrow)',
-                              subtitle: _isStoreOpenNow
-                                  ? '7:30 - 8:00 PM'
-                                  : 'Lunch 12:30 PM',
-                              icon: Icons.calendar_today_outlined,
-                              isEnabled: true,
-                            ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: _isAsapSelected
+                                      ? BhojanColors.primary.withValues(alpha: 0.12)
+                                      : BhojanColors.goldAccent.withValues(alpha: 0.15),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  _isAsapSelected ? Icons.bolt_rounded : Icons.calendar_today_rounded,
+                                  size: 18,
+                                  color: _isAsapSelected ? BhojanColors.primary : const Color(0xFF8D6E18),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _isAsapSelected
+                                          ? 'Standard Delivery (ASAP)'
+                                          : 'Scheduled: $_selectedSlotString',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: BhojanColors.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _isAsapSelected
+                                          ? (_isStoreOpenFromBackend && _isStoreOpenNow
+                                              ? 'Delivered fresh in 25–35 minutes'
+                                              : (_storeClosedMessage ?? 'Store closed for instant delivery'))
+                                          : 'Scheduled preparation for selected time window',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: BhojanColors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: BhojanColors.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: BhojanColors.outline.withValues(alpha: 0.5)),
+                                ),
+                                child: const Text(
+                                  'Change',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: BhojanColors.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                      if (!_isStoreOpenNow) ...[
+                      if (!_isStoreOpenNow || !_isStoreOpenFromBackend) ...[
                         const SizedBox(height: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -446,15 +964,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             border: Border.all(
                                 color: Colors.amber.shade300, width: 0.8),
                           ),
-                          child: const Row(
+                          child: Row(
                             children: [
-                              Icon(Icons.info_outline,
+                              const Icon(Icons.info_outline,
                                   size: 14, color: Colors.brown),
-                              SizedBox(width: 6),
+                              const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  'Kitchen operating hours: 09:00 AM – 10:00 PM IST. Ordering is scheduled for tomorrow.',
-                                  style: TextStyle(
+                                  _storeClosedMessage ??
+                                      'Kitchen is closed for instant delivery. Please select a scheduled slot.',
+                                  style: const TextStyle(
                                       fontSize: 11,
                                       color: Colors.brown,
                                       fontWeight: FontWeight.w600),
@@ -515,51 +1034,67 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 )),
                             const Divider(
                                 height: 20, color: BhojanColors.outline),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Delivery Partner Tip (Optional)',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: BhojanColors.onSurfaceVariant,
-                                  ),
-                                ),
                                 Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text(
+                                      'Delivery Partner Tip (Optional)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: BhojanColors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    if (_deliveryTip > 0)
+                                      Text(
+                                        '₹$_deliveryTip applied',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: BhojanColors.primary,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
                                   children: [0, 10, 20, 30].map((tip) {
                                     final isSelected = _deliveryTip == tip;
-                                    return Padding(
-                                      padding: const EdgeInsets.only(left: 6),
-                                      child: InkWell(
-                                        onTap: () =>
-                                            setState(() => _deliveryTip = tip),
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
+                                    return InkWell(
+                                      onTap: () =>
+                                          setState(() => _deliveryTip = tip),
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? BhojanColors.primary
+                                              : BhojanColors
+                                                  .surfaceContainerLow,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
                                             color: isSelected
                                                 ? BhojanColors.primary
-                                                : BhojanColors
-                                                    .surfaceContainerLow,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            border: Border.all(
-                                              color: isSelected
-                                                  ? BhojanColors.primary
-                                                  : BhojanColors.outline,
-                                              width: 0.8,
-                                            ),
+                                                : BhojanColors.outline,
+                                            width: 0.8,
                                           ),
-                                          child: Text(
-                                            tip == 0 ? 'No tip' : '₹$tip',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: isSelected
-                                                  ? Colors.white
-                                                  : BhojanColors.onSurface,
-                                            ),
+                                        ),
+                                        child: Text(
+                                          tip == 0 ? 'No tip' : '₹$tip',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: isSelected
+                                                ? Colors.white
+                                                : BhojanColors.onSurface,
                                           ),
                                         ),
                                       ),
@@ -591,22 +1126,42 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             _buildBillRow('Item Total', '₹${cartState.subtotal}'),
                             const SizedBox(height: 8),
                             _buildBillRow(
-                              'Delivery Fee (${_isServiceable ? "${_distanceKm!.toStringAsFixed(1)} km" : "Out of range"})',
-                              cartState.deliveryFee == 0
-                                  ? 'FREE'
-                                  : '₹${cartState.deliveryFee}',
-                              valueColor: cartState.deliveryFee == 0
+                              'Delivery Fee (${_distanceKm != null ? "${_distanceKm!.toStringAsFixed(1)} km" : (!isBackendUnserviceable ? "Standard" : "Out of range")})',
+                              showCalculating
+                                  ? 'Calculating...'
+                                  : isBackendUnserviceable
+                                      ? 'Unavailable'
+                                      : isQuotePending
+                                          ? '—'
+                                          : (_serverQuote?['deliveryFee'] as num?) == 0
+                                              ? 'FREE'
+                                              : '₹${((_serverQuote?['deliveryFee'] as num?) ?? 0).toInt()}',
+                              valueColor: !showCalculating &&
+                                      !isBackendUnserviceable &&
+                                      !isQuotePending &&
+                                      (_serverQuote?['deliveryFee'] as num?) == 0
                                   ? BhojanColors.vegGreen
-                                  : BhojanColors.onSurface,
+                                  : BhojanColors.onSurfaceVariant,
                             ),
                             const SizedBox(height: 8),
-                            _buildBillRow('Packaging Fee',
-                                '₹${cartState.packagingFee}'),
+                            _buildBillRow(
+                              'Packaging Fee',
+                              showCalculating
+                                  ? 'Calculating...'
+                                  : isQuotePending
+                                      ? '—'
+                                      : '₹${((_serverQuote?['packagingFee'] as num?) ?? 0).toInt()}',
+                            ),
                             const SizedBox(height: 8),
                             _buildBillRow(
-                                'Taxes & GST (${cartState.billingConfig.gstPercent}%)',
-                                '₹${cartState.gstAmount.round()}'),
-                            if (_deliveryTip > 0) ...[
+                              'Taxes & GST (${!isQuotePending && _serverQuote?['gstPercent'] != null ? _serverQuote!['gstPercent'] : 0}%)',
+                              showCalculating
+                                  ? 'Calculating...'
+                                  : isQuotePending
+                                      ? '—'
+                                      : '₹${((_serverQuote?['gstAmount'] as num?) ?? 0).round()}',
+                            ),
+                            if (_deliveryTip > 0 && _selectedPayment == 'cod') ...[
                               const SizedBox(height: 8),
                               _buildBillRow('Delivery Tip', '₹$_deliveryTip'),
                             ],
@@ -618,10 +1173,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 valueColor: BhojanColors.vegGreen,
                               ),
                             ],
+                            if (_quoteError != null && isQuotePending) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _quoteError!,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: BhojanColors.terracotta,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _refreshQuote,
+                                    child: const Text('Retry'),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const Divider(height: 20, color: BhojanColors.outline),
                             _buildBillRow(
                               'To Pay',
-                              '₹$authoritativeTotal',
+                              showCalculating
+                                  ? 'Calculating...'
+                                  : isQuotePending
+                                      ? '—'
+                                      : '₹$authoritativeTotal',
                               isBold: true,
                             ),
                           ],
@@ -633,15 +1213,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       // Payment Options
                       _buildSectionHeader('PAYMENT METHOD', Icons.payment),
                       const SizedBox(height: 8),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: BhojanColors.surface,
-                          borderRadius: BhojanDimens.roundedCard,
-                          border: Border.all(
-                              color: BhojanColors.outline, width: 0.8),
-                          boxShadow: BhojanDimens.cardShadow,
-                        ),
-                        child: Column(
+                      Material(
+                        color: BhojanColors.surface,
+                        borderRadius: BhojanDimens.roundedCard,
+                        clipBehavior: Clip.antiAlias,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BhojanDimens.roundedCard,
+                            border: Border.all(
+                                color: BhojanColors.outline, width: 0.8),
+                            boxShadow: BhojanDimens.cardShadow,
+                          ),
+                          child: Column(
                           children: _getAvailablePaymentMethods(cartState.kitchenId).map((method) {
                             final isSelected = _selectedPayment == method['id'];
                             return Column(
@@ -667,16 +1250,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   ),
                                   title: Row(
                                     children: [
-                                      Text(
-                                        method['title'] as String,
-                                        style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w700,
-                                          color: BhojanColors.onSurface,
+                                      Flexible(
+                                        child: Text(
+                                          method['title'] as String,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: BhojanColors.onSurface,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                       if (method['isPopular'] as bool) ...[
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 6, vertical: 2),
@@ -721,6 +1307,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           }).toList(),
                         ),
                       ),
+                    ),
 
                       const SizedBox(height: 20),
 
@@ -759,93 +1346,150 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
           bottomNavigationBar: cartState.isEmpty
               ? null
-              : SafeArea(
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    decoration: BoxDecoration(
-                      color: BhojanColors.surface,
-                      border: const Border(
-                        top:
-                            BorderSide(color: BhojanColors.outline, width: 0.8),
-                      ),
-                      boxShadow: BhojanDimens.floatingBarShadow,
-                    ),
-                    child: Row(
-                      children: [
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'TOTAL AMOUNT',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: BhojanColors.onSurfaceVariant,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                            Text(
-                              '₹$authoritativeTotal',
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                color: BhojanColors.onSurface,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: BhojanButton(
-                            label: !_isServiceable
-                                ? 'Outside Delivery Zone'
-                                : _selectedAddress.isEmpty
-                                    ? 'Add Delivery Address'
-                                    : 'Pay & Place Order',
-                            icon: !_isServiceable
-                                ? Icons.block
-                                : Icons.lock_outline,
-                            isLoading: _isPlacingOrder,
-                            onPressed: () {
-                              if (_selectedAddress.isEmpty || !_isServiceable) {
-                                LocationSelectorSheet.show(
-                                  context,
-                                  currentAddress: _selectedAddress,
-                                  onAddressSelected: (newAddress) async {
-                                    setState(() => _selectedAddress = newAddress);
-                                    await sl<PreferencesService>().setActiveAddress(newAddress);
-                                    await _checkLiveServiceability();
-                                  },
-                                );
-                              } else {
-                                _handlePlaceOrder(cartState, authoritativeTotal);
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+              : CompactOrderFooter(
+                  totalAmount: authoritativeTotal,
+                  isPricingPending: showCalculating,
+                  subtitle: isBackendUnserviceable
+                      ? 'Outside delivery radius • Choose a closer address'
+                      : hasQuoteError
+                          ? 'Could not verify live pricing'
+                          : _selectedPayment == 'cod'
+                              ? 'Cash on Delivery • ${_isAsapSelected ? "ASAP" : "Scheduled"}'
+                              : _selectedPayment == 'cashfree'
+                                  ? 'Cashfree PG • ${_isAsapSelected ? "ASAP" : "Scheduled"}'
+                                  : 'Direct UPI • ${_isAsapSelected ? "ASAP" : "Scheduled"}',
+                  ctaLabel: isBackendUnserviceable
+                      ? 'Outside Delivery Zone'
+                      : _selectedAddress.isEmpty
+                          ? 'Add Delivery Address'
+                          : showCalculating
+                              ? 'Checking Pricing...'
+                              : (hasQuoteError || isQuoteStale || isQuotePending)
+                                  ? 'Retry Pricing'
+                                  : _selectedPayment == 'cod'
+                                      ? 'Place Order (COD)'
+                                      : _selectedPayment == 'cashfree'
+                                          ? 'Pay ₹$authoritativeTotal online'
+                                          : 'Pay ₹$authoritativeTotal via UPI',
+                  ctaIcon: isBackendUnserviceable
+                      ? Icons.block
+                      : (hasQuoteError || isQuoteStale || isQuotePending)
+                          ? Icons.refresh
+                          : _selectedPayment == 'cod'
+                              ? Icons.delivery_dining
+                              : _selectedPayment == 'cashfree'
+                                  ? Icons.lock_outline_rounded
+                                  : Icons.account_balance_wallet_outlined,
+                  isLoading: _isPlacingOrder || showCalculating,
+                  isEnabled: !_isPlacingOrder && !showCalculating,
+                  onPressed: () {
+                    if (_selectedAddress.isEmpty || isBackendUnserviceable) {
+                      LocationSelectorSheet.show(
+                        context,
+                        currentAddress: _selectedAddress,
+                        onAddressSelected: (newAddress) async {
+                          setState(() => _selectedAddress = newAddress);
+                          await sl<PreferencesService>()
+                              .setActiveAddress(newAddress);
+                          _scheduleDebouncedServiceability();
+                        },
+                      );
+                    } else if (hasQuoteError || isQuoteStale || isQuotePending) {
+                      _refreshQuote();
+                    } else {
+                      _handlePlaceOrder(cartState, authoritativeTotal);
+                    }
+                  },
                 ),
           ),
         );
-    },
-  );
-}
+      },
+    );
+  }
 
   Widget _buildSectionHeader(String title, IconData icon) {
     return Row(
       children: [
         Icon(icon, size: 14, color: BhojanColors.primary),
         const SizedBox(width: 6),
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            color: BhojanColors.onSurfaceVariant,
-            letterSpacing: 0.8,
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: BhojanColors.onSurfaceVariant,
+              letterSpacing: 0.8,
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildContactInfoCard() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader('CONTACT DETAILS', Icons.person_outline),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: BhojanColors.surface,
+            borderRadius: BhojanDimens.roundedCard,
+            border: Border.all(color: BhojanColors.outline, width: 0.8),
+            boxShadow: BhojanDimens.cardShadow,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                decoration: InputDecoration(
+                  labelText: 'Your Full Name *',
+                  hintText: 'e.g. Ramesh Kumar',
+                  prefixIcon: const Icon(Icons.person,
+                      size: 18, color: BhojanColors.primary),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: BhojanColors.outline),
+                  ),
+                ),
+                textCapitalization: TextCapitalization.words,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                maxLength: 10,
+                decoration: InputDecoration(
+                  labelText: '10-Digit Mobile Number *',
+                  hintText: '9876543210',
+                  counterText: '',
+                  prefixIcon: const Icon(Icons.phone,
+                      size: 18, color: BhojanColors.primary),
+                  prefixText: '+91 ',
+                  prefixStyle: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: BhojanColors.onSurface),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: BhojanColors.outline),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Required for order updates and delivery partner handoff.',
+                style: TextStyle(fontSize: 11, color: BhojanColors.textMuted),
+              ),
+            ],
           ),
         ),
       ],
@@ -875,72 +1519,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildSlotOption({
-    required String id,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    bool isEnabled = true,
-  }) {
-    final isSelected = _selectedSlot == id;
-    return Opacity(
-      opacity: isEnabled ? 1.0 : 0.5,
-      child: InkWell(
-        onTap: isEnabled ? () => setState(() => _selectedSlot = id) : null,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? BhojanColors.surfaceContainerLow
-                : BhojanColors.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? BhojanColors.primary : BhojanColors.outline,
-              width: isSelected ? 1.5 : 0.8,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                size: 20,
-                color: isSelected
-                    ? BhojanColors.primary
-                    : BhojanColors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: isSelected
-                            ? BhojanColors.primaryDark
-                            : BhojanColors.onSurface,
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: BhojanColors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 
@@ -993,8 +1571,150 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
+  Future<Map<String, dynamic>?> _recoverAttemptWithBackoff(
+    Dio dio,
+    String attemptId,
+    String? idToken,
+  ) async {
+    final intervals = [1000, 2500, 4000];
+    for (int i = 0; i < intervals.length; i++) {
+      final jitter = (DateTime.now().microsecond % 300);
+      await Future.delayed(Duration(milliseconds: intervals[i] + jitter));
+      try {
+        final resp = await dio.get(
+          '/api/marketplace/checkout/attempts/$attemptId',
+          options: Options(
+            receiveTimeout: const Duration(seconds: 15),
+            headers: {
+              if (idToken != null && idToken.isNotEmpty)
+                'Authorization': 'Bearer $idToken',
+            },
+          ),
+        );
+        if (resp.statusCode == 200 && resp.data is Map) {
+          final root = resp.data as Map;
+          final value = (root['value'] is Map)
+              ? Map<String, dynamic>.from(root['value'] as Map)
+              : (root['data'] is Map)
+                  ? Map<String, dynamic>.from(root['data'] as Map)
+                  : Map<String, dynamic>.from(root);
+          return value;
+        }
+      } catch (e) {
+        if (e is DioException && e.response?.statusCode == 404) {
+          debugPrint('[CheckoutScreen] Attempt $attemptId not found in backend CAS yet (404).');
+        } else {
+          debugPrint('[CheckoutScreen] Attempt recovery poll $i exception: $e');
+        }
+      }
+    }
+    return null;
+  }
+
   Future<void> _handlePlaceOrder(CartState state, int total) async {
+    if (_isPlacingOrder) {
+      debugPrint('[CheckoutScreen] Order placement already in progress; single-flight tap ignored.');
+      return;
+    }
+
+    // Revalidate cart dietary integrity before checkout when Pure Veg Mode is ON
+    if (sl.isRegistered<PreferencesService>() &&
+        sl<PreferencesService>().isPureVeg() &&
+        state.items.any((item) => !item.isVeg)) {
+      context.read<CartBloc>().add(const EnforcePureVegCartRequested());
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pure Veg Mode is active. Non-vegetarian items were removed from your cart.',
+          ),
+          backgroundColor: BhojanColors.terracotta,
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+
+    if (_isCheckingServiceability || _isRefreshingQuote) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Checking latest delivery & pricing with kitchen. Please wait...'),
+          backgroundColor: BhojanColors.primary,
+        ),
+      );
+      return;
+    }
+
+    if (_serverQuote == null || isQuoteStale) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Refreshing quote with kitchen. Please review the updated bill.'),
+          backgroundColor: BhojanColors.primary,
+        ),
+      );
+      await _refreshQuote();
+      return;
+    }
+
+    setState(() => _isPlacingOrder = true);
+
+    final String enteredName = _nameController.text.trim();
+    final String rawDigits =
+        _phoneController.text.trim().replaceAll(RegExp(r'\D'), '');
+    final String cleanPhone =
+        rawDigits.length > 10 && rawDigits.startsWith('91')
+            ? rawDigits.substring(2)
+            : rawDigits;
+
+    if (enteredName.length < 2) {
+      setState(() => _isPlacingOrder = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter your full name (minimum 2 characters).'),
+          backgroundColor: BhojanColors.terracotta,
+        ),
+      );
+      return;
+    }
+
+    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(cleanPhone)) {
+      setState(() => _isPlacingOrder = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Please enter a valid 10-digit Indian mobile number (e.g., 9876543210).'),
+          backgroundColor: BhojanColors.terracotta,
+        ),
+      );
+      return;
+    }
+
+    if (_isAsapSelected && (!_isStoreOpenNow || !_isStoreOpenFromBackend)) {
+      setState(() => _isPlacingOrder = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_storeClosedMessage ??
+              'This kitchen is currently closed for instant delivery. Please select a scheduled slot.'),
+          backgroundColor: BhojanColors.terracotta,
+        ),
+      );
+      return;
+    }
+
+    if (!_isAsapSelected && DeliveryScheduleHelper.isSlotExpired(_selectedSlotString)) {
+      setState(() => _isPlacingOrder = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'The selected delivery slot has passed. Please select a fresh slot.'),
+          backgroundColor: BhojanColors.terracotta,
+        ),
+      );
+      await _refreshQuote();
+      return;
+    }
+
     if (_selectedPayment == 'card' || _selectedPayment == 'netbanking') {
+      setState(() => _isPlacingOrder = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1008,6 +1728,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
 
     if (_selectedAddress.trim().isEmpty) {
+      setState(() => _isPlacingOrder = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please select or add a delivery address to proceed.'),
@@ -1020,7 +1741,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         onAddressSelected: (newAddress) async {
           setState(() => _selectedAddress = newAddress);
           await sl<PreferencesService>().setActiveAddress(newAddress);
-          await _checkLiveServiceability();
+          _scheduleDebouncedServiceability();
         },
       );
       return;
@@ -1028,6 +1749,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     final userCoords = sl<PreferencesService>().getActiveCoordinates();
     if (userCoords == null || userCoords['lat'] == null || userCoords['lng'] == null) {
+      setState(() => _isPlacingOrder = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please confirm your delivery GPS or map location before placing order.'),
@@ -1040,13 +1762,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         onAddressSelected: (newAddress) async {
           setState(() => _selectedAddress = newAddress);
           await sl<PreferencesService>().setActiveAddress(newAddress);
-          await _checkLiveServiceability();
+          _scheduleDebouncedServiceability();
         },
       );
       return;
     }
 
     if (!_isServiceable) {
+      setState(() => _isPlacingOrder = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1060,10 +1783,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    // Require authentication before checkout attempt to bind order CAS safely
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) {
+      setState(() => _isPlacingOrder = false);
+      _showAuthGateSheet(context, onAuthenticated: () {
+        _handlePlaceOrder(state, total);
+      });
+      return;
+    }
+
     final double customerLat = userCoords['lat']!;
     final double customerLng = userCoords['lng']!;
-
-    setState(() => _isPlacingOrder = true);
 
     String orderId =
         'ORD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
@@ -1075,10 +1806,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final kitchenName = state.kitchenName;
     // Fail-safe: must have kitchen context to proceed
     if (kitchen == null || kitchenId == null) {
+      setState(() => _isPlacingOrder = false);
       debugPrint('[CheckoutScreen] Cannot place order: no kitchen context');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Kitchen data unavailable. Please reload.')),
+          const SnackBar(content: Text('Kitchen data unavailable. Please reload.')),
         );
       }
       return;
@@ -1089,76 +1821,95 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     // UPI: resolve exclusively from backend /place response
     // Build minimal payload; do NOT construct a local UPI URL from any VPA
     String? upiUrl;
+    String? backendOrderNum;
 
-    // Phase 3: Call /prepare to get authoritative backend quote
-    // Required for both UPI and COD — ensures price alignment before /place
-    if (_currentKitchen != null) {
+    // Reuse valid prepare and quote responses.
+    // Do not call /prepare again if existing quote is valid and not expired.
+    final bool hasValidQuote = _serverQuote != null &&
+        !_isQuoteExpired &&
+        _serverQuote!['expiresAt'] != null &&
+        DateTime.now().toUtc().isBefore(
+              DateTime.tryParse(_serverQuote!['expiresAt'].toString())
+                      ?.subtract(const Duration(seconds: 15)) ??
+                  DateTime.fromMillisecondsSinceEpoch(0),
+            );
+
+    if (!hasValidQuote && _currentKitchen != null) {
       try {
         final prepareDio = sl<Dio>();
         final prepareResp = await prepareDio.post(
           '/api/marketplace/checkout/prepare',
           data: {
             'restaurantId': kitchenId,
+            'orderType': 'delivery',
+            'deliveryType': _selectedDeliveryType,
+            'deliveryTimeSlot': _selectedSlotString,
+            if (_selectedDeliveryType == 'scheduled')
+              'scheduledFor': DeliveryScheduleHelper.parseSlotToUtcIso(_selectedSlotString),
+            'deliveryAddress': {
+              'lat': customerLat,
+              'lng': customerLng,
+            },
             'lines': state.items
                 .map((item) => {'itemId': item.dishId, 'quantity': item.quantity})
                 .toList(),
           },
-          options: Options(receiveTimeout: const Duration(seconds: 3)),
+          options: Options(receiveTimeout: const Duration(seconds: 10)),
         );
         if (prepareResp.statusCode == 200 && prepareResp.data is Map) {
-          final q = prepareResp.data['quote'] as Map<String, dynamic>?;
+          final q = _extractQuote(prepareResp.data);
+          _extractScheduling(prepareResp.data);
           if (q != null) {
-            setState(() => _serverQuote = q);
+            q['expiresAt'] = DateTime.now()
+                .toUtc()
+                .add(const Duration(minutes: 5))
+                .toIso8601String();
+            setState(() {
+              _serverQuote = q;
+              _isQuoteExpired = false;
+            });
             final serverGrandTotal = (q['grandTotal'] as num?)?.toInt();
             if (serverGrandTotal != null && serverGrandTotal > 0) {
-              // Backend quote available — use it for the order payload
-              // (Flutter still calculates locally for display, but sends backend total)
               debugPrint('[CheckoutScreen] Backend quote received: grandTotal=$serverGrandTotal');
             }
           }
         }
       } catch (e) {
         debugPrint('[CheckoutScreen] Prepare API note: $e');
-        // Prepare failure is non-fatal — proceed with local calculation
       }
     }
 
-    // Expected amount in paise — backend validates this against quote.grandTotal * 100.
-    final int expectedAmountPaise = (_serverQuote?['grandTotal'] as num?)
-            ?.toInt() ?? total;
-    // Captured from /place response; null for authenticated users,
-    // populated as JWT for guests so /guest-tracking works later.
+    final quoteExpiry = DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String();
+
+    // Expected amount in paise — backend strictly validates expectedAmountPaise === Math.round(quote.grandTotal * 100).
+    final num? quoteGrandTotalNum = _serverQuote?['grandTotal'] as num?;
+    if (quoteGrandTotalNum == null) {
+      setState(() => _isPlacingOrder = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to obtain kitchen quote. Please refresh and try again.'),
+          backgroundColor: BhojanColors.terracotta,
+        ),
+      );
+      return;
+    }
+    final int expectedAmountPaise = (quoteGrandTotalNum * 100).round();
     String? guestTrackingToken;
+    String? checkoutError;
 
     try {
       final dio = sl<Dio>();
-      final customerPhone = FirebaseAuth.instance.currentUser?.phoneNumber;
-      final customerName = FirebaseAuth.instance.currentUser?.displayName;
-
       final token = KitchenRepository.getContextToken(kitchenId) ?? '';
 
-      // Idempotency: send clientAttemptId for authenticated users and guests.
-      // Backend binds the attempt to a phone-derived uid for guests and runs
-      // the same atomic Firestore CAS — so a retry with the same attemptId
-      // returns the existing order instead of creating a duplicate.
-      final String? clientAttemptId;
-      if (FirebaseAuth.instance.currentUser != null) {
-        clientAttemptId = const Uuid().v4();
-      } else {
-        final prefs = sl<PreferencesService>();
-        final existing = prefs.getCheckoutAttemptId();
-        if (existing != null && existing.isNotEmpty) {
-          clientAttemptId = existing;
-        } else {
-          clientAttemptId = const Uuid().v4();
-          unawaited(prefs.setCheckoutAttemptId(clientAttemptId));
-        }
-        // A guest checkout request is now unresolved. Retain the attempt ID
-        // until the order is confirmed and persisted locally; otherwise a
-        // retry (network blip, timeout, ambiguous response) keeps the server's
-        // atomic CAS from creating a duplicate order.
-        _guestCheckoutInFlight = true;
+      // Stable idempotency: Reuse persistent clientAttemptId across taps, timeouts, 503s, and network retries
+      final prefs = sl<PreferencesService>();
+      String? storedAttemptId = prefs.getCheckoutAttemptId();
+      if (storedAttemptId == null || storedAttemptId.isEmpty) {
+        storedAttemptId = const Uuid().v4();
+        await prefs.setCheckoutAttemptId(storedAttemptId);
       }
+      String clientAttemptId = storedAttemptId;
+      _guestCheckoutInFlight = true;
 
       final placePayload = {
         'restaurantId': kitchenId,
@@ -1168,14 +1919,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         'clientAttemptId': clientAttemptId,
         'orderSource': 'ORDERBHOJAN',
         'orderType': 'delivery',
+        'deliveryType': _selectedDeliveryType,
+        'deliveryTimeSlot': _selectedSlotString,
+        if (_selectedDeliveryType == 'scheduled')
+          'scheduledFor': DeliveryScheduleHelper.parseSlotToUtcIso(_selectedSlotString),
         'paymentMethod': _selectedPayment,
-        'deliveryTimeSlot': _selectedSlot,
-        'phone': customerPhone ?? '',
-        'customerName': customerName,
+        'phone': '+91$cleanPhone',
+        'customerName': enteredName,
         'lat': customerLat,
         'lng': customerLng,
         if (token.isNotEmpty) 'contextToken': token,
-        'quoteExpiresAt': _serverQuote?['expiresAt'],
+        'quoteExpiresAt': quoteExpiry,
         'expectedAmountPaise': expectedAmountPaise,
         'lines': state.items
             .map((item) => {
@@ -1188,66 +1942,358 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         'deliveryAddress': {
           'displayLabel': _selectedAddress,
           'addressLine1': _selectedAddress,
-          'city': 'Pune',
-          'state': 'Maharashtra',
-          'pincode': '411028',
+          'city': kitchen.address?.contains('Pune') ?? false ? 'Pune' : 'Tirupati',
+          'state': kitchen.address?.contains('Pune') ?? false ? 'Maharashtra' : 'Andhra Pradesh',
           'lat': customerLat,
           'lng': customerLng,
         },
         'customer': {
           'id': FirebaseAuth.instance.currentUser?.uid,
-          'phone': customerPhone ?? '',
-          'name': customerName,
+          'phone': '+91$cleanPhone',
+          'name': enteredName,
         },
         'tipAmount': _deliveryTip,
         'deliveryFee': state.deliveryFee,
-        'totalAmount': _serverQuote != null
-            ? (_serverQuote!['grandTotal'] as num?)?.toInt() ?? total
-            : total,
+        'totalAmount': quoteGrandTotalNum.toInt(),
       };
 
-      final response = await dio.post(
-        '/api/marketplace/checkout/place',
-        data: placePayload,
-        options: Options(receiveTimeout: const Duration(seconds: 4)),
-      );
+      final user = FirebaseAuth.instance.currentUser;
+      String? idToken;
+      if (user != null) {
+        try {
+          idToken = await user.getIdToken();
+        } catch (e) {
+          debugPrint('[CheckoutScreen] Failed to retrieve idToken: $e');
+        }
+      }
 
-      if (response.statusCode == 200 && response.data is Map) {
-        final data = response.data as Map<String, dynamic>;
-        final returnedUpiUrl = data['upiUrl'] as String?;
-        if (returnedUpiUrl != null && returnedUpiUrl.isNotEmpty) {
-          upiUrl = returnedUpiUrl;
+      bool orderPlacedSuccessfully = false;
+      int attempts = 0;
+      const int maxAttempts = 2; // Bounded retry: 1 initial + 1 safe retry
+
+      while (attempts < maxAttempts && !orderPlacedSuccessfully) {
+        attempts++;
+        try {
+          final response = await dio.post(
+            '/api/marketplace/checkout/place',
+            data: placePayload,
+            options: Options(
+              receiveTimeout: const Duration(seconds: 30),
+              headers: {
+                if (idToken != null && idToken.isNotEmpty)
+                  'Authorization': 'Bearer $idToken',
+              },
+            ),
+          );
+
+          if (response.statusCode == 200 && response.data is Map) {
+            final root = response.data as Map;
+            final data = (root['value'] is Map)
+                ? root['value'] as Map
+                : (root['data'] is Map)
+                    ? root['data'] as Map
+                    : root;
+
+            final returnedUpiUrl = (data['upiUrl'] ?? root['upiUrl']) as String?;
+            if (returnedUpiUrl != null && returnedUpiUrl.isNotEmpty) {
+              upiUrl = returnedUpiUrl;
+            }
+            final rawOrderNum = data['orderNumber'] ?? root['orderNumber'];
+            if (rawOrderNum != null) {
+              backendOrderNum = rawOrderNum.toString();
+            }
+            final backendOrderId = (data['orderId'] ??
+                root['orderId'] ??
+                data['draftId'] ??
+                root['draftId']) as String?;
+            if (backendOrderId != null && backendOrderId.isNotEmpty) {
+              orderId = backendOrderId;
+            }
+            final token = (data['guestTrackingToken'] ?? root['guestTrackingToken']) as String?;
+            if (token != null && token.isNotEmpty) {
+              guestTrackingToken = token;
+              debugPrint('[CheckoutScreen] Guest tracking token captured for orderId=$orderId');
+            }
+            _guestCheckoutConfirmed = true;
+            orderPlacedSuccessfully = true;
+            checkoutError = null;
+            break;
+          } else {
+            checkoutError = 'Kitchen rejected the order with status ${response.statusCode}.';
+            break;
+          }
+        } catch (e) {
+          debugPrint('[CheckoutScreen] Checkout place attempt $attempts error: $e');
+          final isTimeoutOr503 = e is DioException && (
+            e.type == DioExceptionType.connectionTimeout ||
+            e.type == DioExceptionType.receiveTimeout ||
+            e.type == DioExceptionType.sendTimeout ||
+            e.response?.statusCode == 503 ||
+            e.response?.statusCode == 504 ||
+            (e.error != null && e.error.toString().contains('SocketException'))
+          );
+
+          if (isTimeoutOr503) {
+            // Uncertain checkout recovery: query authoritative attempt recovery endpoint
+            debugPrint('[CheckoutScreen] Uncertain response detected. Checking recovery for attempt $clientAttemptId...');
+            final recovered = await _recoverAttemptWithBackoff(dio, clientAttemptId, idToken);
+            if (recovered != null) {
+              final state = recovered['state']?.toString().toLowerCase();
+              if (state == 'confirmed' || state == 'pending') {
+                debugPrint('[CheckoutScreen] Attempt recovery succeeded with state: $state');
+                if (recovered['orderId'] != null) {
+                  orderId = recovered['orderId'].toString();
+                } else if (recovered['draftId'] != null) {
+                  orderId = recovered['draftId'].toString();
+                }
+                if (recovered['orderNumber'] != null) backendOrderNum = recovered['orderNumber'].toString();
+                if (recovered['upiUrl'] != null) upiUrl = recovered['upiUrl'].toString();
+                _guestCheckoutConfirmed = true;
+                orderPlacedSuccessfully = true;
+                checkoutError = null;
+                break;
+              } else if (state == 'failed' || state == 'expired') {
+                checkoutError = 'Order attempt expired or was rejected by restaurant. Please review your cart and retry.';
+                break;
+              }
+            }
+
+            // If attempt not recorded yet on backend (404) and attempts remain, bounded retry with backoff and jitter
+            if (attempts < maxAttempts) {
+              final backoffMs = 1500 * attempts + (DateTime.now().microsecond % 400);
+              debugPrint('[CheckoutScreen] Retrying order placement in ${backoffMs}ms with same clientAttemptId...');
+              await Future.delayed(Duration(milliseconds: backoffMs));
+              continue;
+            } else {
+              checkoutError = 'Network timeout contacting the restaurant. Your attempt ID is preserved — tapping Place Order again will safely resume without duplicating.';
+            }
+          } else {
+            if (e is DioException) {
+              final data = e.response?.data;
+              if (data is Map) {
+                checkoutError = data['error']?['message']?.toString() ??
+                    data['error']?.toString() ??
+                    data['message']?.toString();
+              }
+              if (checkoutError == null && e.response?.statusCode != null) {
+                checkoutError = 'Server error (${e.response!.statusCode}). Please check your input.';
+              }
+            }
+            checkoutError ??= 'Unable to reach the restaurant. Please check your connection.';
+
+            if (e is DioException && e.response?.statusCode == 409) {
+              final errLower = (checkoutError ?? '').toLowerCase();
+              if (errLower.contains('payload conflict') ||
+                  errLower.contains('rejected')) {
+                clientAttemptId = const Uuid().v4();
+                await prefs.setCheckoutAttemptId(clientAttemptId);
+                placePayload['clientAttemptId'] = clientAttemptId;
+                if (attempts < maxAttempts) {
+                  checkoutError = null;
+                  continue;
+                }
+              }
+            }
+
+            if (checkoutError.toLowerCase().contains('quote') ||
+                checkoutError.toLowerCase().contains('expired')) {
+              setState(() => _isQuoteExpired = true);
+              unawaited(_refreshQuote());
+              checkoutError = 'Quote has been refreshed with current pricing. Please review and proceed.';
+            }
+            break;
+          }
         }
-        final backendOrderId = data['orderId'] as String?;
-        if (backendOrderId != null && backendOrderId.isNotEmpty) {
-          orderId = backendOrderId;
-        }
-        // Capture guest-tracking JWT for non-logged-in users.
-        final token = data['guestTrackingToken'] as String?;
-        if (token != null && token.isNotEmpty) {
-          guestTrackingToken = token;
-          debugPrint('[CheckoutScreen] Guest tracking token captured for orderId=$orderId');
-        }
-        // A 200 with a Map is a confirmed /place response. The canonical
-        // order exists on the server; the attempt ID is now resolved and
-        // cleared once the order is persisted locally below.
-        _guestCheckoutConfirmed = true;
       }
     } catch (e) {
-      debugPrint('[CheckoutScreen] Checkout place API notice: $e');
+      debugPrint('[CheckoutScreen] Unexpected error during checkout: $e');
+      checkoutError ??= 'An unexpected error occurred. Please try again.';
     }
 
     setState(() => _isPlacingOrder = false);
 
-    // 2. Handle UPI Payment Flow — block if no backend-provided upiUrl
+    if (checkoutError != null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(checkoutError),
+          backgroundColor: BhojanColors.terracotta,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
+    // Authoritative total: prefer server quote grandTotal
+    final finalOrderTotal = _serverQuote != null && _serverQuote!['grandTotal'] != null
+        ? ((_serverQuote!['grandTotal'] as num).toInt() + _deliveryTip)
+        : total;
+
+    // 2. Handle Cashfree PG Flow
+    if (_selectedPayment == 'cashfree') {
+      try {
+        final dio = sl<Dio>();
+        final user = FirebaseAuth.instance.currentUser;
+        String? idToken;
+        if (user != null) {
+          idToken = await user.getIdToken();
+        }
+        final authHeaders = {
+          if (idToken != null && idToken.isNotEmpty)
+            'Authorization': 'Bearer $idToken',
+        };
+
+        final createResp = await dio.post(
+          '/api/create-cashfree-order',
+          data: {
+            'draftId': orderId,
+            'userId': user?.uid,
+            'returnUrl':
+                'https://orderbhojan.web.app/pay/cashfree/return?draftId=${Uri.encodeComponent(orderId)}',
+          },
+          options: Options(
+            receiveTimeout: const Duration(seconds: 25),
+            headers: authHeaders,
+          ),
+        );
+
+        final createMap = createResp.data is Map
+            ? Map<String, dynamic>.from(createResp.data as Map)
+            : <String, dynamic>{};
+        if (createResp.statusCode != 200 || createMap['success'] != true) {
+          throw Exception(
+            createMap['error']?.toString() ??
+                'Failed to initialize Cashfree payment.',
+          );
+        }
+
+        final cfOrderId = createMap['orderId']?.toString() ?? '';
+        final paymentSessionId =
+            createMap['paymentSessionId']?.toString() ?? '';
+        final envStr =
+            createMap['environment']?.toString().toLowerCase() ?? 'production';
+        if (cfOrderId.isEmpty || paymentSessionId.isEmpty) {
+          throw Exception('Cashfree session details missing from server.');
+        }
+
+        final bridgeUri = Uri.https(
+          'orderbhojan.web.app',
+          '/pay/cashfree',
+          {
+            'sessionId': paymentSessionId,
+            'env': envStr,
+            'draftId': orderId,
+          },
+        );
+        final returnCompleter = Completer<void>();
+        _cashfreeReturnCompleter = returnCompleter;
+        try {
+          await _platformChannel.invokeMethod(
+            'launchExternalUrl',
+            {'url': bridgeUri.toString()},
+          );
+          await returnCompleter.future;
+        } finally {
+          if (identical(_cashfreeReturnCompleter, returnCompleter)) {
+            _cashfreeReturnCompleter = null;
+          }
+        }
+
+        // Small grace delay so Cashfree settles order_status before verification.
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+
+        final verifyResp = await dio.post(
+          '/api/verify-cashfree-payment',
+          data: {
+            'orderId': cfOrderId,
+            'draftId': orderId,
+          },
+          options: Options(
+            receiveTimeout: const Duration(seconds: 25),
+            headers: authHeaders,
+          ),
+        );
+        final verifyMap = verifyResp.data is Map
+            ? Map<String, dynamic>.from(verifyResp.data as Map)
+            : <String, dynamic>{};
+        if (verifyResp.statusCode != 200 || verifyMap['verified'] != true) {
+          throw Exception(
+            verifyMap['error']?.toString() ??
+                'Payment verification failed on server.',
+          );
+        }
+
+        if (!mounted) return;
+        final verifiedOrderNumber =
+            verifyMap['orderNumber']?.toString() ?? backendOrderNum;
+        final customerOrder = CustomerOrder(
+          id: orderId,
+          orderNumber: verifiedOrderNumber,
+          kitchenPhone: kitchen.phone ?? '918885668863',
+          kitchenId: kitchenIdNonNull,
+          kitchenName: kitchenName!,
+          kitchenAddress: kitchenAddress,
+          items: state.items
+              .map((item) => CustomerOrderItem(
+                    id: item.dishId,
+                    name: item.name,
+                    qty: item.quantity,
+                    price: item.unitPrice,
+                    isVeg: item.isVeg,
+                    portion: item.customizationSummary,
+                  ))
+              .toList(),
+          total: finalOrderTotal,
+          status: 'placed',
+          statusStep: 1,
+          eta: _isAsapSelected
+              ? 'Arriving in ${kitchen.etaText}'
+              : 'Scheduled: $_selectedSlotString',
+          paymentMode: 'Online (Cashfree)',
+          deliveryAddress: _selectedAddress,
+          createdAt: DateTime.now(),
+          customerId: FirebaseAuth.instance.currentUser?.uid,
+          customerName: enteredName,
+          customerPhone: '+91$cleanPhone',
+          guestTrackingToken: guestTrackingToken,
+        );
+
+        context.read<CartBloc>().add(const ClearCartRequested());
+        _placeOrderLocally(context, customerOrder, orderId, kitchenName);
+        return;
+      } catch (e) {
+        // The draft was already created on /place, so this attemptId is consumed.
+        // Clear it so a subsequent retry or payment-method switch never hits 409.
+        _guestCheckoutConfirmed = false;
+        _guestCheckoutInFlight = false;
+        unawaited(sl<PreferencesService>().clearCheckoutAttemptId());
+        if (!mounted) return;
+        final msg = e.toString().replaceFirst('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg.isNotEmpty
+                ? msg
+                : 'Cashfree payment failed. Please try again.'),
+            backgroundColor: BhojanColors.terracotta,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+    }
+
+    // 3. Handle UPI Payment Flow — block if no backend-provided upiUrl
     if (_selectedPayment == 'upi') {
       if (upiUrl == null || upiUrl.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(
-            'UPI configuration unavailable from server. '
-            'Please contact support.',
-          )),
+          const SnackBar(
+            content: Text(
+              'UPI payment link was not returned by the restaurant server. Please try Cash on Delivery or contact the kitchen.',
+            ),
+            backgroundColor: BhojanColors.terracotta,
+            duration: Duration(seconds: 4),
+          ),
         );
         return;
       }
@@ -1264,7 +2310,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       _showUpiVerificationSheet(
         context: context,
         orderId: orderId,
-        total: total,
+        orderNumber: backendOrderNum,
+        total: finalOrderTotal,
         upiUrl: upiUrl,
         kitchenId: kitchenIdNonNull,
         kitchenName: kitchenName!,
@@ -1279,6 +2326,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     // 3. Handle Cash on Delivery (COD) Flow
     final customerOrder = CustomerOrder(
       id: orderId,
+      orderNumber: backendOrderNum,
+      kitchenPhone: kitchen.phone ?? '918885668863',
       kitchenId: kitchenIdNonNull,
       kitchenName: kitchenName!,
       kitchenAddress: kitchenAddress,
@@ -1292,28 +2341,208 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 portion: item.customizationSummary,
               ))
           .toList(),
-      total: total,
-      status: 'confirmed',
+      total: finalOrderTotal,
+      status: 'placed',
       statusStep: 1,
-      eta: _selectedSlot == 'now'
+      eta: _isAsapSelected
           ? 'Arriving in ${kitchen.etaText}'
-          : 'Scheduled: Tomorrow Lunch (12:30 PM)',
+          : 'Scheduled: $_selectedSlotString',
       paymentMode: 'Cash on Delivery (COD)',
       deliveryAddress: _selectedAddress,
       createdAt: DateTime.now(),
       customerId: FirebaseAuth.instance.currentUser?.uid,
-      // Guest identity: use authenticated user's name if logged in, otherwise null
-      customerName: FirebaseAuth.instance.currentUser?.displayName ?? null,
-      customerPhone: FirebaseAuth.instance.currentUser?.phoneNumber,
-      // Guest-tracking JWT — null for authenticated users, populated from /place response for guests
+      customerName: enteredName,
+      customerPhone: '+91$cleanPhone',
       guestTrackingToken: guestTrackingToken,
     );
 
-    // Persist the canonical order and observe the actual completion of the
-    // local save. The guest attempt ID is cleared only after this callback
-    // reports success; a failed or ambiguous persistence keeps it for retry.
     context.read<CartBloc>().add(const ClearCartRequested());
     _placeOrderLocally(context, customerOrder, orderId, kitchenName);
+  }
+
+  void _showAuthGateSheet(BuildContext context, {required VoidCallback onAuthenticated}) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            20,
+            24,
+            MediaQuery.of(sheetContext).viewInsets.bottom + 32,
+          ),
+          decoration: const BoxDecoration(
+            color: BhojanColors.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: BhojanColors.outline,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Center(
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: BhojanColors.primary.withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.lock_outline_rounded,
+                    size: 28,
+                    color: BhojanColors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Sign in to Place Order',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: BhojanColors.onSurface,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Your cart items and delivery address are saved. Please sign in to verify your order.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: BhojanColors.onSurfaceVariant,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 24),
+              BlocConsumer<AuthBloc, AuthState>(
+                listener: (context, authState) {
+                  if (authState is Authenticated) {
+                    Navigator.of(sheetContext).pop();
+                    onAuthenticated();
+                  } else if (authState is AuthFailureState) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(authState.message),
+                        backgroundColor: BhojanColors.terracotta,
+                      ),
+                    );
+                  }
+                },
+                builder: (context, authState) {
+                  final isLoading = authState is AuthLoading;
+                  return SizedBox(
+                    height: 52,
+                    child: ElevatedButton(
+                      onPressed: isLoading
+                          ? null
+                          : () {
+                              context.read<AuthBloc>().add(AuthGoogleSignInRequested());
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: BhojanColors.primary,
+                        foregroundColor: BhojanColors.onPrimary,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: isLoading
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.login, size: 20, color: Colors.white),
+                                SizedBox(width: 10),
+                                Text(
+                                  'Continue with Google',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 48,
+                child: OutlinedButton(
+                  onPressed: () async {
+                    try {
+                      if (FirebaseAuth.instance.currentUser == null) {
+                        await FirebaseAuth.instance.signInAnonymously();
+                      }
+                      Navigator.of(sheetContext).pop();
+                      onAuthenticated();
+                    } catch (e) {
+                      debugPrint('[CheckoutAuthGate] Guest anonymous auth note: $e');
+                      Navigator.of(sheetContext).pop();
+                      onAuthenticated();
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: BhojanColors.onSurface,
+                    side: const BorderSide(color: BhojanColors.outline),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.person_outline, size: 20, color: BhojanColors.oliveGreen),
+                      SizedBox(width: 8),
+                      Text(
+                        'Continue as Guest with Mobile',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(sheetContext).pop(),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(
+                    color: BhojanColors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _placeOrderLocally(
@@ -1342,13 +2571,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     if (!mounted) return;
     if (result.persisted) {
-      // Local persistence confirmed. Only now is the guest attempt ID
-      // resolved and safe to clear.
-      if (_guestCheckoutConfirmed) {
-        _guestCheckoutConfirmed = false;
-        _guestCheckoutInFlight = false;
-        unawaited(sl<PreferencesService>().clearCheckoutAttemptId());
-      }
+      // Local persistence confirmed. Only now is the persistent attempt ID
+      // resolved and safe to clear for both authenticated and guest checkouts.
+      _guestCheckoutConfirmed = false;
+      _guestCheckoutInFlight = false;
+      unawaited(sl<PreferencesService>().clearCheckoutAttemptId());
       _placingOrderId = null;
       _showOrderConfirmedDialog(
         context, orderId, kitchenName,
@@ -1372,6 +2599,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   List<Map<String, dynamic>> _getAvailablePaymentMethods(String? kitchenId) {
+    if (_serverPaymentMethods != null && _serverPaymentMethods!.isNotEmpty) {
+      final allowed = _paymentMethods
+          .where((m) => _serverPaymentMethods!.contains(m['id']))
+          .toList();
+      if (allowed.isNotEmpty) return allowed;
+    }
     if (kitchenId != null && kitchenId.contains('pune')) {
       return _paymentMethods
           .where((m) => m['id'] == 'upi' || m['id'] == 'cod')
@@ -1383,6 +2616,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   void _showUpiVerificationSheet({
     required BuildContext context,
     required String orderId,
+    String? orderNumber,
     required int total,
     required String upiUrl,
     required String kitchenId,
@@ -1518,7 +2752,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Order Ref: $orderId',
+                                orderNumber != null ? '#$orderNumber' : 'Order Ref: $orderId',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: BhojanColors.textMuted,
@@ -1692,13 +2926,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         }
                         final claim = await completer.future;
 
-                        if (claim.status == PaymentClaimStatus.verified) {
+                        if (claim.status == PaymentClaimStatus.verified || claim.status == PaymentClaimStatus.pending) {
                           // Claim recorded. Persist the canonical order locally
                           // with the guest-tracking token from /place and the
-                          // claim outcome. This is the only path that may show
-                          // payment success.
+                          // claim outcome.
                           final customerOrder = CustomerOrder(
                             id: orderId,
+                            orderNumber: orderNumber,
+                            kitchenPhone: kitchen?.phone ?? '918885668863',
                             kitchenId: kitchenId,
                             kitchenName: kitchenName,
                             kitchenAddress: kitchenAddress,
@@ -1713,11 +2948,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     ))
                                 .toList(),
                             total: total,
-                            status: 'pending',
+                            status: 'pending_payment',
                             statusStep: 0,
-                            eta: _selectedSlot == 'now'
+                            eta: _isAsapSelected
                                 ? 'Arriving in ${kitchen?.etaText ?? '25-30 mins'}'
-                                : 'Scheduled: Tomorrow Lunch (12:30 PM)',
+                                : 'Scheduled: $_selectedSlotString',
                             paymentMode: 'UPI (Awaiting Verification)',
                             deliveryAddress: _selectedAddress,
                             createdAt: DateTime.now(),
@@ -1780,15 +3015,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       BuildContext context, String orderId, String kitchenName,
       {bool isPendingPayment = false, PaymentClaimStatus? claimStatus}) {
     // The canonical order has been persisted locally (OrdersBloc received
-    // OrderPlaceRequested). Clear the guest attempt ID so the next guest
-    // checkout mints a fresh UUID; the completed order is no longer tied to
-    // this attempt.
-    if (_guestCheckoutConfirmed) {
-      _guestCheckoutConfirmed = false;
-      _guestCheckoutInFlight = false;
-      final prefs = sl<PreferencesService>();
-      unawaited(prefs.clearCheckoutAttemptId());
-    }
+    // OrderPlaceRequested). Clear the attempt ID so the next checkout
+    // mints a fresh UUID; the completed order is no longer tied to this attempt.
+    _guestCheckoutConfirmed = false;
+    _guestCheckoutInFlight = false;
+    final prefs = sl<PreferencesService>();
+    unawaited(prefs.clearCheckoutAttemptId());
     showDialog(
       context: context,
       barrierDismissible: false,

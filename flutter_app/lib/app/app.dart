@@ -48,6 +48,11 @@ class OrderBhojanApp extends StatelessWidget {
         routerConfig: BhojanRouter.router,
         builder: (context, child) {
           return BlocListener<AuthBloc, AuthState>(
+            listenWhen: (previous, current) =>
+                previous is! AuthInitial &&
+                previous is! AuthLoading &&
+                previous.runtimeType != current.runtimeType &&
+                (current is Authenticated || current is Unauthenticated),
             listener: (context, authState) {
               context.read<OrdersBloc>().add(const OrdersLoadRequested());
             },

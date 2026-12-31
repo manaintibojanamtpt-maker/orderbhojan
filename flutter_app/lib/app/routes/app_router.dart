@@ -71,7 +71,11 @@ class BhojanRouter {
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) {
           final orderId = state.pathParameters['orderId'] ?? '';
-          return OrderTrackingScreen(orderId: orderId);
+          final openFeedback = state.uri.queryParameters['openFeedback'] == 'true';
+          return OrderTrackingScreen(
+            orderId: orderId,
+            openFeedbackOnStart: openFeedback,
+          );
         },
       ),
       GoRoute(

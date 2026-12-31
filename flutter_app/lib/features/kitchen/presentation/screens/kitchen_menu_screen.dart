@@ -9,6 +9,7 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/services/preferences_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dimens.dart';
+import '../../../../core/widgets/bhojan_food_loader.dart';
 import '../../../../core/widgets/veg_badge.dart';
 import '../../../cart/domain/entities/cart_item.dart';
 import '../../../../features/checkout/domain/billing_config.dart';
@@ -18,6 +19,8 @@ import '../../../cart/presentation/bloc/cart_state.dart';
 import '../../data/models/dish_item.dart';
 import '../../data/repositories/kitchen_repository.dart';
 import '../../domain/entities/kitchen.dart';
+import '../widgets/dish_rating_badge.dart';
+import '../../../assistant/services/voice_action_coordinator.dart';
 
 class KitchenMenuScreen extends StatefulWidget {
   final String kitchenId;
@@ -35,9 +38,11 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
   bool _isLoading = true;
   String _selectedCategory = 'ALL';
   bool _vegOnlyFilter = false;
+  bool _nonVegOnlyFilter = false;
   bool _isFavorite = false;
   StreamSubscription<Kitchen?>? _kitchenSub;
   StreamSubscription<List<DishItem>>? _dishesSub;
+  StreamSubscription<VoiceActionState>? _voiceSub;
 
   List<String> get _categories {
     final list = <String>['ALL'];
@@ -54,22 +59,28 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
   void initState() {
     super.initState();
     _isFavorite = sl<PreferencesService>().isKitchenFavorite(widget.kitchenId);
+    _vegOnlyFilter = sl<PreferencesService>().isPureVeg();
     _loadData();
     _subscribeToLiveBhojanOs();
   }
 
   void _subscribeToLiveBhojanOs() {
-    _kitchenSub = _kitchenRepository.watchKitchen(widget.kitchenId).listen((k) {
-      if (mounted && k != null) {
-        setState(() => _kitchen = k);
-      }
-    });
-
-    _dishesSub = _kitchenRepository
-        .watchDishesForKitchen(widget.kitchenId)
-        .listen((dishes) {
-      if (mounted && dishes.isNotEmpty) {
-        setState(() => _dishes = dishes);
+    // Quota optimization: Do not open persistent Firestore collection snapshot
+    // listeners during customer browsing. _loadData() retrieves authoritative
+    // REST data with stale-while-revalidate caching, eliminating quota exhaustion.
+    _voiceSub = VoiceActionCoordinator.instance.stateStream.listen((state) {
+      if (mounted && state.activeFilter != null) {
+        if (state.activeFilter == 'Veg') {
+          setState(() {
+            _vegOnlyFilter = true;
+            _nonVegOnlyFilter = false;
+          });
+        } else if (state.activeFilter == 'Non-veg') {
+          setState(() {
+            _nonVegOnlyFilter = true;
+            _vegOnlyFilter = false;
+          });
+        }
       }
     });
   }
@@ -78,17 +89,26 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
   void dispose() {
     _kitchenSub?.cancel();
     _dishesSub?.cancel();
+    _voiceSub?.cancel();
     super.dispose();
   }
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
-    final kitchen = await _kitchenRepository.getKitchenById(widget.kitchenId);
-    final dishes =
-        await _kitchenRepository.getDishesForKitchen(widget.kitchenId);
+    final results = await Future.wait([
+      _kitchenRepository.getKitchenById(widget.kitchenId),
+      _kitchenRepository.getDishesForKitchen(widget.kitchenId),
+    ]);
+    final kitchen = results[0] as Kitchen?;
+    final result = results[1] as DishFetchResult;
+    if (result.hasFailure) {
+      debugPrint(
+          '[KitchenMenu] Menu load failure: ${result.failure!.message}');
+    }
+    if (!mounted) return;
     setState(() {
       _kitchen = kitchen;
-      _dishes = dishes;
+      _dishes = result.dishes;
       _isLoading = false;
     });
   }
@@ -96,18 +116,66 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading || _kitchen == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: BhojanColors.scaffoldBackground,
+        appBar: AppBar(
+          backgroundColor: BhojanColors.surface,
+          elevation: 0.5,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: BhojanColors.onSurface),
+            onPressed: () {
+              if (context.canPop()) {
+                context.pop();
+              } else {
+                context.go(AppRoutes.home);
+              }
+            },
+          ),
+          title: const Text(
+            'Kitchen Menu',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: BhojanColors.onSurface,
+            ),
+          ),
+        ),
         body: Center(
-          child: CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation<Color>(BhojanColors.primary),
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const BhojanFoodLoader(size: 72),
+                const SizedBox(height: 24),
+                const Text(
+                  'Your kitchen is loading...',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: BhojanColors.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Preparing today’s authentic homestyle menu...',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: BhojanColors.onSurfaceVariant.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
     }
 
     final filteredDishes = _dishes.where((dish) {
-      if (_vegOnlyFilter && !dish.isVeg) return false;
+      final globalPureVeg = sl<PreferencesService>().isPureVeg();
+      if ((_vegOnlyFilter || globalPureVeg) && !dish.isStrictlyVeg) return false;
+      if (_nonVegOnlyFilter && dish.isStrictlyVeg) return false;
       return true;
     }).toList();
 
@@ -130,6 +198,14 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
           ),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.mic, color: BhojanColors.primary),
+            tooltip: 'Aparna Voice Assistant',
+            onPressed: () => VoiceActionCoordinator.instance.startVoiceSession(
+              kitchenId: widget.kitchenId,
+              kitchenName: _kitchen?.name,
+            ),
+          ),
           IconButton(
             icon:
                 const Icon(Icons.share_outlined, color: BhojanColors.onSurface),
@@ -172,11 +248,14 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
         ],
       ),
       bottomNavigationBar: BlocBuilder<CartBloc, CartState>(
+        buildWhen: (prev, curr) =>
+            prev.itemCount != curr.itemCount || prev.subtotal != curr.subtotal,
         builder: (context, cartState) {
           if (cartState.isEmpty) return const SizedBox.shrink();
-          return Container(
-            color: Colors.transparent,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          final windowBottom = View.of(context).viewPadding.bottom / View.of(context).devicePixelRatio;
+          final bottomInset = windowBottom > 0 ? windowBottom : MediaQuery.of(context).viewPadding.bottom;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomInset > 0 ? bottomInset + 12 : 16),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
@@ -250,8 +329,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
               ),
             ),
           );
-        },
-      ),
+      },
+    ),
       body: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -335,8 +414,11 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    // Metrics Row
-                    Row(
+                    // Metrics Row (Responsive Wrap to prevent mobile overflow)
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 4,
                       children: [
                         if (!_kitchen!.isOpen) ...[
                           Container(
@@ -355,10 +437,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
                           const Text('•',
                               style: TextStyle(color: BhojanColors.textMuted)),
-                          const SizedBox(width: 8),
                           const Text(
                             'Opens at 9:00 AM',
                             style: TextStyle(
@@ -367,10 +447,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                               color: Colors.red,
                             ),
                           ),
-                          const SizedBox(width: 8),
                           const Text('•',
                               style: TextStyle(color: BhojanColors.textMuted)),
-                          const SizedBox(width: 8),
                         ],
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -396,32 +474,36 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
                         const Text('•',
                             style: TextStyle(color: BhojanColors.textMuted)),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.schedule,
-                            size: 15, color: BhojanColors.primary),
-                        const SizedBox(width: 4),
-                        Text(_kitchen!.etaText,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: BhojanColors.onSurfaceVariant)),
-                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.schedule,
+                                size: 14, color: BhojanColors.primary),
+                            const SizedBox(width: 3),
+                            Text(_kitchen!.etaText,
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    color: BhojanColors.onSurfaceVariant)),
+                          ],
+                        ),
                         const Text('•',
                             style: TextStyle(color: BhojanColors.textMuted)),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.near_me,
-                            size: 15, color: BhojanColors.textMuted),
-                        const SizedBox(width: 4),
-                        Text('${_kitchen!.distanceKm} km',
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: BhojanColors.onSurfaceVariant)),
-                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.near_me,
+                                size: 14, color: BhojanColors.textMuted),
+                            const SizedBox(width: 3),
+                            Text('${_kitchen!.distanceKm} km',
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    color: BhojanColors.onSurfaceVariant)),
+                          ],
+                        ),
                         const Text('•',
                             style: TextStyle(color: BhojanColors.textMuted)),
-                        const SizedBox(width: 8),
                         Text('₹${_kitchen!.priceForTwo} for two',
                             style: const TextStyle(
                                 fontSize: 12,
@@ -499,7 +581,10 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                     label: const Text('Veg', style: TextStyle(fontSize: 12)),
                     selected: _vegOnlyFilter,
                     onSelected: (val) {
-                      setState(() => _vegOnlyFilter = val);
+                      setState(() {
+                        _vegOnlyFilter = val;
+                        if (val) _nonVegOnlyFilter = false;
+                      });
                     },
                     selectedColor: BhojanColors.primaryContainer,
                     backgroundColor: BhojanColors.surface,
@@ -507,6 +592,34 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                       borderRadius: BorderRadius.circular(20),
                       side: const BorderSide(
                           color: BhojanColors.outline, width: 0.8),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilterChip(
+                    avatar: const BhojanVegBadge(isVeg: false, size: 12),
+                    label: Text(
+                      _nonVegOnlyFilter ? 'Non-veg ✕' : 'Non-veg',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _nonVegOnlyFilter ? BhojanColors.terracotta : null,
+                        fontWeight: _nonVegOnlyFilter ? FontWeight.w700 : FontWeight.normal,
+                      ),
+                    ),
+                    selected: _nonVegOnlyFilter,
+                    onSelected: (val) {
+                      setState(() {
+                        _nonVegOnlyFilter = val;
+                        if (val) _vegOnlyFilter = false;
+                      });
+                    },
+                    selectedColor: const Color(0xFFFDE8E4),
+                    backgroundColor: BhojanColors.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: _nonVegOnlyFilter ? BhojanColors.terracotta : BhojanColors.outline,
+                        width: 0.8,
+                      ),
                     ),
                   ),
                 ],
@@ -697,6 +810,11 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      if (dish.hasPublicRating ||
+                          dish.showHighlyReorderedBadge) ...[
+                        const SizedBox(height: 4),
+                        DishRatingBadge(dish: dish),
+                      ],
                       const SizedBox(height: 4),
                       Row(
                         children: [
@@ -743,7 +861,7 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
 
               // Image + Add/Stepper button
               SizedBox(
-                width: 90,
+                width: 84,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -754,8 +872,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                     const SizedBox(height: 6),
                   if (!dish.isAvailable)
                     Container(
-                      height: 32,
-                      width: 90,
+                      height: 30,
+                      width: 84,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: BhojanColors.surfaceContainerHigh,
@@ -773,8 +891,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                     )
                   else if (_kitchen?.isOpen == false)
                     Container(
-                      height: 32,
-                      width: 90,
+                      height: 30,
+                      width: 84,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: BhojanColors.surfaceContainerHigh,
@@ -791,8 +909,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                     )
                   else if (currentQty == 0)
                     SizedBox(
-                      height: 32,
-                      width: 90,
+                      height: 30,
+                      width: 84,
                       child: ElevatedButton(
                         onPressed: () {
                           if (dish.portionOptions.isNotEmpty) {
@@ -809,13 +927,13 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                                       isVeg: dish.isVeg,
                                       kitchenId: _kitchen!.id,
                                       kitchenName: _kitchen!.name,
-                                      billingConfig: const BillingConfig(
-                                        gstPercent: 0,
-                                        packagingFee: 10,
-                                        baseDeliveryFee: 40,
-                                        freeDeliveryRadiusKm: 2.0,
+                                      billingConfig: BillingConfig(
+                                        gstPercent: _kitchen?.gstPercent ?? 0,
+                                        packagingFee: _kitchen?.packagingFee ?? 10,
+                                        baseDeliveryFee: _kitchen?.baseDeliveryFee ?? 40,
+                                        freeDeliveryRadiusKm: _kitchen?.freeDeliveryRadiusKm ?? 2.0,
                                         baseDeliveryRadiusKm: 7.0,
-                                        maxDeliveryRadiusKm: 15.0,
+                                        maxDeliveryRadiusKm: _kitchen?.maxDeliveryRadiusKm ?? 15.0,
                                         additionalFeePerKm: 10,
                                       ),
                                     ),
@@ -832,7 +950,7 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(18),
                           ),
-                          minimumSize: const Size(90, 32),
+                          minimumSize: const Size(84, 30),
                           padding: EdgeInsets.zero,
                           visualDensity: VisualDensity.compact,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -851,8 +969,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
                     )
                   else
                     Container(
-                      height: 32,
-                      width: 90,
+                      height: 30,
+                      width: 84,
                       decoration: BoxDecoration(
                         color: BhojanColors.primary,
                         borderRadius: BorderRadius.circular(18),
@@ -921,8 +1039,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
           final bytes = base64Decode(base64Str);
           return Image.memory(
             bytes,
-            width: 90,
-            height: 90,
+            width: 84,
+            height: 84,
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => _buildImagePlaceholder(),
           );
@@ -931,8 +1049,10 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
     } else if (imageUrl.startsWith('http')) {
       return Image.network(
         imageUrl,
-        width: 90,
-        height: 90,
+        width: 84,
+        height: 84,
+        cacheWidth: 200,
+        cacheHeight: 200,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => _buildImagePlaceholder(),
       );
@@ -942,8 +1062,8 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
 
   Widget _buildImagePlaceholder() {
     return Container(
-      width: 90,
-      height: 90,
+      width: 84,
+      height: 84,
       decoration: BoxDecoration(
         color: BhojanColors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
@@ -951,7 +1071,7 @@ class _KitchenMenuScreenState extends State<KitchenMenuScreen> {
       child: const Icon(
         Icons.restaurant,
         color: BhojanColors.primary,
-        size: 30,
+        size: 28,
       ),
     );
   }

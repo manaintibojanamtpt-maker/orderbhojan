@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../app/routes/app_router.dart';
-import '../../../../core/config/environment_config.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/services/preferences_service.dart';
 import '../../cart/domain/entities/cart_item.dart';
@@ -10,7 +10,7 @@ import '../../cart/presentation/bloc/cart_event.dart';
 import '../../kitchen/data/models/dish_item.dart';
 import '../../kitchen/data/repositories/kitchen_repository.dart';
 import '../../kitchen/domain/entities/kitchen.dart';
-import 'livekit_voice_service.dart';
+import 'aparna_voice_service.dart';
 import 'voice_assistant_service.dart';
 import 'voice_stream_service.dart';
 
@@ -90,7 +90,7 @@ class VoiceActionCoordinator {
     VoiceStreamService? streamService,
     VoiceAssistantService? assistantService,
     KitchenRepository? kitchenRepository,
-    LiveKitVoiceService? liveKitService,
+    AparnaVoiceService? aparnaService,
     String Function()? currentPathProvider,
     String Function()? preferredLanguageProvider,
   }) {
@@ -98,7 +98,7 @@ class VoiceActionCoordinator {
       streamService: streamService,
       assistantService: assistantService,
       kitchenRepository: kitchenRepository,
-      liveKitService: liveKitService,
+      aparnaService: aparnaService,
       currentPathProvider: currentPathProvider,
       preferredLanguageProvider: preferredLanguageProvider,
     );
@@ -108,12 +108,12 @@ class VoiceActionCoordinator {
     VoiceStreamService? streamService,
     VoiceAssistantService? assistantService,
     KitchenRepository? kitchenRepository,
-    LiveKitVoiceService? liveKitService,
+    AparnaVoiceService? aparnaService,
     String Function()? currentPathProvider,
     String Function()? preferredLanguageProvider,
   })  : _streamService = streamService ?? VoiceStreamService(),
         _assistantService = assistantService ?? VoiceAssistantService(),
-        _liveKitService = liveKitService ?? LiveKitVoiceService(),
+        _aparnaService = aparnaService ?? AparnaVoiceService(),
         _currentPathProvider = currentPathProvider,
         _preferredLanguageProvider = preferredLanguageProvider,
         _kitchenRepository = kitchenRepository ??
@@ -127,7 +127,7 @@ class VoiceActionCoordinator {
 
   final VoiceStreamService _streamService;
   final VoiceAssistantService _assistantService;
-  final LiveKitVoiceService _liveKitService;
+  final AparnaVoiceService _aparnaService;
   final KitchenRepository _kitchenRepository;
   final String Function()? _currentPathProvider;
   final String Function()? _preferredLanguageProvider;
@@ -225,32 +225,29 @@ class VoiceActionCoordinator {
       }
     });
 
-    // Phase 3.3G: LiveKit + Sarvam real-time voice listeners
-    _lkStateSub = _liveKitService.stateStream.listen((lkState) {
+    // Authenticated REST voice pipeline (Saaras v4 STT + Sarvam 105B + Bulbul v4 TTS)
+    _lkStateSub = _aparnaService.stateStream.listen((apState) {
       if (!_currentState.isVisible) return;
-      final mapped = switch (lkState) {
-        LiveKitVoiceState.idle => VoiceCapsuleState.idle,
-        LiveKitVoiceState.requestingPermission ||
-        LiveKitVoiceState.connecting ||
-        LiveKitVoiceState.reconnecting =>
-          VoiceCapsuleState.connecting,
-        LiveKitVoiceState.listening => VoiceCapsuleState.listening,
-        LiveKitVoiceState.thinking => VoiceCapsuleState.processing,
-        LiveKitVoiceState.speaking => VoiceCapsuleState.speaking,
-        LiveKitVoiceState.muted => VoiceCapsuleState.muted,
-        LiveKitVoiceState.permissionDenied ||
-        LiveKitVoiceState.error =>
+      final mapped = switch (apState) {
+        AparnaVoiceState.idle => VoiceCapsuleState.idle,
+        AparnaVoiceState.requestingPermission => VoiceCapsuleState.connecting,
+        AparnaVoiceState.listening => VoiceCapsuleState.listening,
+        AparnaVoiceState.processing => VoiceCapsuleState.processing,
+        AparnaVoiceState.speaking => VoiceCapsuleState.speaking,
+        AparnaVoiceState.muted => VoiceCapsuleState.muted,
+        AparnaVoiceState.permissionDenied ||
+        AparnaVoiceState.error =>
           VoiceCapsuleState.error,
       };
       _updateState(_currentState.copyWith(
         state: mapped,
-        errorMessage: lkState == LiveKitVoiceState.listening
+        errorMessage: apState == AparnaVoiceState.listening
             ? null
-            : _liveKitService.lastErrorMessage,
+            : _aparnaService.lastErrorMessage,
       ));
     });
 
-    _lkTranscriptSub = _liveKitService.transcriptStream.listen((text) {
+    _lkTranscriptSub = _aparnaService.transcriptStream.listen((text) {
       if (_currentState.isVisible && text.trim().isNotEmpty) {
         _updateState(_currentState.copyWith(
           spokenText: text.trim(),
@@ -259,7 +256,7 @@ class VoiceActionCoordinator {
       }
     });
 
-    _lkAgentReplySub = _liveKitService.agentReplyStream.listen((reply) {
+    _lkAgentReplySub = _aparnaService.agentReplyStream.listen((reply) {
       if (_currentState.isVisible && reply.trim().isNotEmpty) {
         _updateState(_currentState.copyWith(
           assistantReply: reply.trim(),
@@ -267,11 +264,11 @@ class VoiceActionCoordinator {
       }
     });
 
-    _lkUiActionSub = _liveKitService.uiActionStream.listen((action) {
-      unawaited(_handleLiveKitUiAction(action));
+    _lkUiActionSub = _aparnaService.uiActionStream.listen((action) {
+      unawaited(_handleAparnaUiAction(action));
     });
 
-    _lkErrorSub = _liveKitService.errorStream.listen((err) {
+    _lkErrorSub = _aparnaService.errorStream.listen((err) {
       if (_currentState.isVisible) {
         _updateState(_currentState.copyWith(
           state: VoiceCapsuleState.error,
@@ -281,7 +278,7 @@ class VoiceActionCoordinator {
     });
   }
 
-  Future<void> _handleLiveKitUiAction(Map<String, dynamic> action) async {
+  Future<void> _handleAparnaUiAction(Map<String, dynamic> action) async {
     final type = (action['type'] ?? '').toString();
     switch (type) {
       case 'filter_veg':
@@ -291,8 +288,12 @@ class VoiceActionCoordinator {
         } catch (_) {}
       case 'open_kitchen':
         final slug = (action['slug'] ?? '').toString();
+        final name = (action['name'] ?? '').toString().trim();
         if (slug.isNotEmpty) {
-          _updateState(_currentState.copyWith(activeKitchenId: slug));
+          _updateState(_currentState.copyWith(
+            activeKitchenId: slug,
+            activeKitchenName: name.isNotEmpty ? name : _currentState.activeKitchenName,
+          ));
           try {
             BhojanRouter.router.push('/restaurant/$slug');
           } catch (_) {}
@@ -327,6 +328,31 @@ class VoiceActionCoordinator {
         if (sl.isRegistered<CartBloc>() && itemId.isNotEmpty) {
           sl<CartBloc>().add(RemoveFromCartRequested(itemId));
         }
+      case 'cart_clear':
+        if (sl.isRegistered<CartBloc>()) {
+          sl<CartBloc>().add(const ClearCartRequested());
+        }
+      case 'select_restaurant':
+        final slug = (action['slug'] ?? '').toString().trim();
+        final name = (action['name'] ?? '').toString().trim();
+        if (slug.isNotEmpty) {
+          _updateState(_currentState.copyWith(
+            activeKitchenId: slug,
+            activeKitchenName: name.isNotEmpty ? name : slug,
+          ));
+          try {
+            BhojanRouter.router.push('/restaurant/$slug');
+          } catch (_) {}
+        }
+      case 'open_orders':
+        final orderId = (action['orderId'] ?? '').toString().trim();
+        try {
+          if (orderId.isNotEmpty) {
+            BhojanRouter.router.push('/orders/$orderId');
+          } else {
+            BhojanRouter.router.push('/orders');
+          }
+        } catch (_) {}
       case 'navigate_checkout':
         try {
           BhojanRouter.router.push('/checkout');
@@ -361,11 +387,11 @@ class VoiceActionCoordinator {
     }
     return switch (languageCode) {
       'te-IN' =>
-        'నమస్కారం! వాయిస్ ఆర్డరింగ్ ప్రారంభించడానికి ఒక రెస్టారెంట్‌ను ఎంచుకోండి.',
+        'నమస్కారం! దగ్గరలో ఉన్న కిచెన్‌లు కనుగొనడానికి, మెనూ చూడటానికి మరియు ఆర్డర్ చేయడానికి నేను మీకు సహాయం చేయగలను. ఈరోజు ఏమి తినాలనుకుంటున్నారు?',
       'hi-IN' =>
-        'नमस्ते! वॉइस ऑर्डरिंग शुरू करने के लिए कृपया कोई रेस्टोरेंट चुनें।',
+        'नमस्ते! मैं आपको पास के किचन ढूँढने, मेन्यू देखने और ऑर्डर करने में मदद कर सकती हूँ। आज आप क्या खाना चाहेंगे?',
       _ =>
-        'Hi! How can I help you? Open a restaurant whenever you are ready to order.',
+        'Namaste! I can help you find nearby kitchens, explore menus and place an order. What would you like to eat today?',
     };
   }
 
@@ -401,8 +427,33 @@ class VoiceActionCoordinator {
     return null;
   }
 
-  /// Start a listening turn: attempts LiveKit real-time voice when enabled
-  /// and a valid restaurant tenant context is available.
+  List<Map<String, dynamic>> _readCartItemsForAparna() {
+    if (!sl.isRegistered<CartBloc>()) return const [];
+    final items = sl<CartBloc>().state.items;
+    return items
+        .map((item) => <String, dynamic>{
+              'itemId': item.dishId,
+              'name': item.name,
+              'quantity': item.quantity,
+              'price': item.unitPrice,
+              'isVeg': item.isVeg,
+              'restaurantSlug': item.kitchenId,
+            })
+        .toList();
+  }
+
+  Map<String, String?> _readCustomerInfoForAparna() {
+    final user = FirebaseAuth.instance.currentUser;
+    final prefs = sl.isRegistered<PreferencesService>() ? sl<PreferencesService>() : null;
+    final addr = prefs?.getActiveAddress();
+    return <String, String?>{
+      'name': user?.displayName,
+      'phone': user?.phoneNumber,
+      'address': (addr != null && addr.isNotEmpty) ? addr : null,
+    };
+  }
+
+  /// Start a listening turn via the authenticated REST Aparna voice pipeline.
   Future<void> _startListeningTurn({String? language}) async {
     if (_isTurnStarting) return;
     _isTurnStarting = true;
@@ -413,99 +464,29 @@ class VoiceActionCoordinator {
               ? language.trim()
               : _resolvePreferredLanguageCode();
 
-      if (EnvironmentConfig.useLiveKitVoice) {
-        await _streamService.cancelStreaming();
-        final activeId = _currentState.activeKitchenId?.trim();
-        final tenantId = (activeId != null && activeId.isNotEmpty)
-            ? activeId
-            : _resolveTenantId();
-        if (tenantId == null || tenantId.isEmpty) {
-          // No restaurant selected yet: keep assistant open in warm idle state
-          // with a friendly invitation instead of a premature error or 400 call.
-          _updateState(_currentState.copyWith(
-            state: VoiceCapsuleState.idle,
-            assistantReply: _buildWarmGreeting(resolvedLang, hasRestaurant: false),
-            errorMessage: null,
-          ));
-          return;
-        }
-        await _liveKitService.startSession(
-          tenantId: tenantId,
-          preferredLanguage: resolvedLang,
-        );
-        return;
-      }
-
-      // Legacy rollback path only (when EnvironmentConfig.useLiveKitVoice == false)
-      // 1. Permission check
-      final hasPerm = await _streamService.checkMicrophonePermission();
-      if (!hasPerm) {
-        final granted = await _streamService.requestMicrophonePermission();
-        if (!granted) {
-          _updateState(_currentState.copyWith(
-            state: VoiceCapsuleState.error,
-            errorMessage: 'Microphone permission denied',
-          ));
-          return;
-        }
-      }
-
-      // 2. Set connecting state (never show listening prematurely)
-      _updateState(_currentState.copyWith(
-        state: VoiceCapsuleState.connecting,
-        livePartialTranscript: '',
-        errorMessage: null,
-      ));
-
-      // 3. Attempt cloud streaming (bounded by 2s connectTimeout)
-      final cloudStarted = await _streamService.startStreaming(
-        language: language ?? 'unknown',
+      await _streamService.cancelStreaming();
+      final activeId = _currentState.activeKitchenId?.trim();
+      final tenantId = (activeId != null && activeId.isNotEmpty)
+          ? activeId
+          : _resolveTenantId();
+      final hasTenant = tenantId != null && tenantId.isNotEmpty;
+      final prefs = sl.isRegistered<PreferencesService>() ? sl<PreferencesService>() : null;
+      final coords = prefs?.getActiveCoordinates();
+      await _aparnaService.startSession(
+        tenantId: hasTenant ? tenantId : null,
+        scope: hasTenant ? 'restaurant' : 'marketplace',
+        preferredLanguage: resolvedLang,
+        lat: coords?['lat'],
+        lng: coords?['lng'],
+        cartItemsProvider: _readCartItemsForAparna,
+        customerInfoProvider: _readCustomerInfoForAparna,
       );
-
-      if (cloudStarted) {
-        // Native AudioRecord started via voice:ready; state stream updates to listening
+      if (_currentState.isVisible &&
+          _aparnaService.state == AparnaVoiceState.listening) {
         _updateState(_currentState.copyWith(
           state: VoiceCapsuleState.listening,
           errorMessage: null,
         ));
-        return;
-      }
-
-      // 4. Cloud unavailable / timed out: Immediate Native Android STT fallback
-      debugPrint('[VoiceActionCoordinator] Cloud STT unavailable, using on-device SpeechRecognizer');
-      final recognizerAvailable =
-          await _assistantService.isSpeechRecognitionAvailable();
-
-      if (!recognizerAvailable) {
-        _updateState(_currentState.copyWith(
-          state: VoiceCapsuleState.error,
-          errorMessage: _streamService.lastErrorMessage ?? 'Speech recognition unavailable',
-        ));
-        return;
-      }
-
-      // Enter listening state now that native recognizer is invoked
-      _updateState(_currentState.copyWith(
-        state: VoiceCapsuleState.listening,
-        errorMessage: null,
-      ));
-
-      final spokenText = await _assistantService.listenFromMic(lang: language);
-      if (!_currentState.isVisible) return;
-
-      if (spokenText.trim().isNotEmpty) {
-        _updateState(_currentState.copyWith(
-          state: VoiceCapsuleState.processing,
-          spokenText: spokenText.trim(),
-        ));
-        unawaited(executeIntent(spokenText.trim()));
-      } else {
-        // User cancelled or silent turn; reset to idle
-        if (_currentState.state == VoiceCapsuleState.listening) {
-          _updateState(_currentState.copyWith(
-            state: VoiceCapsuleState.idle,
-          ));
-        }
       }
     } catch (e) {
       debugPrint('[VoiceActionCoordinator] _startListeningTurn error: $e');
@@ -529,81 +510,59 @@ class VoiceActionCoordinator {
     final resolvedTenantId = _resolveTenantId(explicitKitchenId: kitchenId);
     final previousTenantId = _currentState.activeKitchenId?.trim();
 
-    // Prevent cross-tenant or stale LiveKit rooms when switching restaurants
-    // or opening the assistant on a screen without a selected restaurant.
-    if (EnvironmentConfig.useLiveKitVoice &&
-        _liveKitService.activeRoomName != null &&
-        previousTenantId != resolvedTenantId) {
-      await _liveKitService.endSession();
-    }
-
-    if (EnvironmentConfig.useLiveKitVoice &&
-        (resolvedTenantId == null || resolvedTenantId.isEmpty)) {
-      _updateState(VoiceActionState(
-        isVisible: true,
-        state: VoiceCapsuleState.idle,
-        activeKitchenId: null,
-        activeKitchenName: null,
-        activeFilter: _currentState.activeFilter,
-        spokenText: '',
-        livePartialTranscript: '',
-        assistantReply: _buildWarmGreeting(resolvedLang, hasRestaurant: false),
-        errorMessage: null,
-      ));
-      return;
-    }
-
+    final hasRestaurant =
+        resolvedTenantId != null && resolvedTenantId.isNotEmpty;
     _updateState(VoiceActionState(
       isVisible: true,
       state: VoiceCapsuleState.connecting,
-      activeKitchenId: resolvedTenantId,
-      activeKitchenName: kitchenName ??
-          (resolvedTenantId == previousTenantId
-              ? _currentState.activeKitchenName
-              : null),
+      activeKitchenId: hasRestaurant ? resolvedTenantId : null,
+      activeKitchenName: hasRestaurant
+          ? (kitchenName ??
+              (resolvedTenantId == previousTenantId
+                  ? _currentState.activeKitchenName
+                  : null))
+          : null,
       activeFilter: _currentState.activeFilter,
       spokenText: '',
       livePartialTranscript: '',
-      assistantReply: _buildWarmGreeting(resolvedLang, hasRestaurant: true),
+      assistantReply:
+          _buildWarmGreeting(resolvedLang, hasRestaurant: hasRestaurant),
       errorMessage: null,
     ));
 
     await _startListeningTurn(language: resolvedLang);
   }
 
-  /// Toggle mute/pause listening during active session
+  /// Toggle mute/pause/send or barge-in during active session
   Future<void> toggleMute() async {
-    if (EnvironmentConfig.useLiveKitVoice) {
+    if (_currentState.state == VoiceCapsuleState.speaking) {
+      await _aparnaService.interruptAndListen();
       if (_currentState.state == VoiceCapsuleState.speaking) {
-        await _liveKitService.interruptAndListen();
-        return;
-      }
-      if (_currentState.state == VoiceCapsuleState.listening ||
-          _currentState.state == VoiceCapsuleState.connecting) {
-        await _liveKitService.setMicrophoneMuted(true);
-      } else if (_currentState.state == VoiceCapsuleState.muted) {
-        await _liveKitService.setMicrophoneMuted(false);
-      } else if (_currentState.state == VoiceCapsuleState.idle ||
-          _currentState.state == VoiceCapsuleState.error) {
         await _startListeningTurn(language: 'unknown');
       }
-      return;
-    }
-
-    if (_currentState.state == VoiceCapsuleState.speaking) {
-      // Immediate barge-in: cancel speech output and listen to user
-      await _assistantService.stopSpeaking();
-      await _startListeningTurn(language: 'unknown');
+      if (_currentState.isVisible &&
+          _aparnaService.state == AparnaVoiceState.listening) {
+        _updateState(_currentState.copyWith(
+          state: VoiceCapsuleState.listening,
+          errorMessage: null,
+        ));
+      }
       return;
     }
     if (_currentState.state == VoiceCapsuleState.listening ||
         _currentState.state == VoiceCapsuleState.connecting) {
-      await _streamService.stopStreaming();
-      _updateState(_currentState.copyWith(
-        state: VoiceCapsuleState.muted,
-      ));
-    } else if (_currentState.state == VoiceCapsuleState.muted ||
-        _currentState.state == VoiceCapsuleState.idle ||
+      await _aparnaService.setMicrophoneMuted(true);
+      _updateState(_currentState.copyWith(state: VoiceCapsuleState.muted));
+    } else if (_currentState.state == VoiceCapsuleState.muted) {
+      await _aparnaService.setMicrophoneMuted(false);
+      if (_currentState.isVisible &&
+          _aparnaService.state == AparnaVoiceState.listening) {
+        _updateState(_currentState.copyWith(
+          state: VoiceCapsuleState.listening,
+          errorMessage: null,
+        ));
+      }
+    } else if (_currentState.state == VoiceCapsuleState.idle ||
         _currentState.state == VoiceCapsuleState.error) {
       await _startListeningTurn(language: 'unknown');
     }
@@ -611,7 +570,7 @@ class VoiceActionCoordinator {
 
   /// Close ambient voice session
   Future<void> endSession() async {
-    await _liveKitService.endSession();
+    await _aparnaService.endSession();
     await _assistantService.stopSpeaking();
     await _streamService.cancelStreaming();
     _updateState(const VoiceActionState(
@@ -1392,6 +1351,12 @@ class VoiceActionCoordinator {
     _finalSub?.cancel();
     _streamStateSub?.cancel();
     _errorSub?.cancel();
+    _lkStateSub?.cancel();
+    _lkTranscriptSub?.cancel();
+    _lkAgentReplySub?.cancel();
+    _lkUiActionSub?.cancel();
+    _lkErrorSub?.cancel();
+    unawaited(_aparnaService.endSession());
     unawaited(_streamService.cancelStreaming());
     _currentState = const VoiceActionState(
       isVisible: false,

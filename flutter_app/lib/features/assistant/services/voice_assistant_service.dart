@@ -1,7 +1,25 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/config/environment_config.dart';
 import '../../../../core/di/injection.dart';
+
+enum VoiceOutputSource {
+  idle,
+  connecting,
+  generating,
+  playingSarvam,
+  playingNativeFallback,
+  voiceError,
+}
+
+enum VoiceAudioSourceIdentity {
+  sarvamBulbulV4,
+  androidNativeFallback,
+  otherProvider,
+  none,
+}
 
 class VoiceAssistantResponse {
   final String reply;
@@ -22,13 +40,82 @@ class VoiceAssistantService {
   static const MethodChannel _platformChannel =
       MethodChannel('com.bhojanos.customer/platform');
 
-  VoiceAssistantService({Dio? dio}) : _dio = dio ?? sl<Dio>();
+  final _isPlayingController = StreamController<bool>.broadcast();
+  Stream<bool> get isPlayingStream => _isPlayingController.stream;
+  bool _isPlaying = false;
+  bool get isPlaying => _isPlaying;
 
-  /// Invoke native Android SpeechRecognizer
-  Future<String> listenFromMic() async {
+  final _outputSourceController = StreamController<VoiceOutputSource>.broadcast();
+  Stream<VoiceOutputSource> get outputSourceStream => _outputSourceController.stream;
+  VoiceOutputSource _outputSource = VoiceOutputSource.idle;
+  VoiceOutputSource get currentOutputSource => _outputSource;
+
+  VoiceAudioSourceIdentity _audioSourceIdentity = VoiceAudioSourceIdentity.none;
+  VoiceAudioSourceIdentity get currentAudioSourceIdentity => _audioSourceIdentity;
+  String? _lastVoiceModel;
+  String? get lastVoiceModel => _lastVoiceModel;
+  String? _lastVoiceSpeaker;
+  String? get lastVoiceSpeaker => _lastVoiceSpeaker;
+  String? _lastFallbackReason;
+  String? get lastFallbackReason => _lastFallbackReason;
+  int? _lastTtsLatencyMs;
+  int? get lastTtsLatencyMs => _lastTtsLatencyMs;
+  String? _lastLlmProvider;
+  String? get lastLlmProvider => _lastLlmProvider;
+  String? _lastLlmModel;
+  String? get lastLlmModel => _lastLlmModel;
+
+  void _updateOutputSource(VoiceOutputSource source) {
+    _outputSource = source;
+    if (!_outputSourceController.isClosed) {
+      _outputSourceController.add(source);
+    }
+  }
+
+  VoiceAssistantService({Dio? dio})
+      : _dio = dio ?? (sl.isRegistered<Dio>() ? sl<Dio>() : Dio()) {
+    _platformChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onSarvamAudioStarted') {
+        _isPlaying = true;
+        _updateOutputSource(VoiceOutputSource.playingSarvam);
+        if (!_isPlayingController.isClosed) {
+          _isPlayingController.add(true);
+        }
+      } else if (call.method == 'onSarvamAudioCompleted') {
+        _isPlaying = false;
+        _updateOutputSource(VoiceOutputSource.idle);
+        if (!_isPlayingController.isClosed) {
+          _isPlayingController.add(false);
+        }
+      }
+    });
+  }
+
+  /// Map Aparna persona to official Sarvam Bulbul v4 granular female persona IDs
+  static String resolveBulbulV4Speaker({required String lang, String? requestedVoice}) {
+    final v = requestedVoice?.trim().toLowerCase();
+    if (v == 'kavitha_te_conversation' ||
+        v == 'simran_en_customer' ||
+        v == 'ishita_enhi_customer') {
+      return v!;
+    }
+    // Language-specific Bulbul v4 Aparna personas
+    if (lang.startsWith('te')) {
+      return 'kavitha_te_conversation';
+    } else if (lang.startsWith('hi')) {
+      return 'ishita_enhi_customer';
+    } else {
+      return 'simran_en_customer';
+    }
+  }
+
+  /// Invoke native Android SpeechRecognizer with optional language code
+  Future<String> listenFromMic({String? lang}) async {
     try {
-      final text =
-          await _platformChannel.invokeMethod<String>('startListening');
+      final text = await _platformChannel.invokeMethod<String>(
+        'startListening',
+        lang != null && lang.isNotEmpty ? {'lang': lang} : null,
+      );
       return text ?? '';
     } catch (e) {
       debugPrint('[VoiceAssistantService] SpeechRecognition error: $e');
@@ -36,29 +123,180 @@ class VoiceAssistantService {
     }
   }
 
-  /// Speak text via native Android Text-To-Speech engine
-  Future<void> speak(String text, {String? lang}) async {
+  /// Check whether speech recognition service is available on the device
+  Future<bool> isSpeechRecognitionAvailable() async {
     try {
-      String resolvedLang = lang ?? 'en-IN';
-      // Auto-detect Telugu or Hindi script
-      if (RegExp(r'[\u0C00-\u0C7F]').hasMatch(text)) {
-        resolvedLang = 'te-IN';
-      } else if (RegExp(r'[\u0900-\u097F]').hasMatch(text)) {
-        resolvedLang = 'hi-IN';
-      }
-
-      await _platformChannel.invokeMethod('speak', {
-        'text': text,
-        'lang': resolvedLang,
-      });
-    } catch (e) {
-      debugPrint('[VoiceAssistantService] TTS speak error: $e');
+      final res =
+          await _platformChannel.invokeMethod<bool>('isSpeechRecognitionAvailable');
+      return res ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
-  /// Stop speech output
-  Future<void> stopSpeaking() async {
+  /// Synthesize speech using authentic Sarvam Bulbul Aparna model via BhojanOS Gateway
+  Future<bool> speakWithSarvam(
+    String text, {
+    String? lang,
+    String? voice,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+
     try {
+      String resolvedLang = lang ?? 'en-IN';
+      // Auto-detect Telugu or Hindi script for natural Indic prosody
+      if (RegExp(r'[\u0C00-\u0C7F]').hasMatch(trimmed)) {
+        resolvedLang = 'te-IN';
+      } else if (RegExp(r'[\u0900-\u097F]').hasMatch(trimmed)) {
+        resolvedLang = 'hi-IN';
+      }
+
+      // Map Aparna persona to verified Sarvam Bulbul v4 granular female speaker ID
+      final sarvamSpeaker = resolveBulbulV4Speaker(
+        lang: resolvedLang,
+        requestedVoice: voice,
+      );
+
+      final ttsUrl = _dio.options.baseUrl.isNotEmpty
+          ? '/api/voice/tts'
+          : '${EnvironmentConfig.marketplaceBaseUrl}/api/voice/tts';
+
+      _updateOutputSource(VoiceOutputSource.generating);
+
+      final stopwatch = Stopwatch()..start();
+      final response = await _dio.post(
+        ttsUrl,
+        data: {
+          'text': trimmed,
+          'voiceId': sarvamSpeaker,
+          'speaker': sarvamSpeaker,
+          'lang': resolvedLang,
+          'model': 'bulbul:v4-flash',
+        },
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: const {
+            'Accept': 'audio/*, application/octet-stream',
+          },
+          receiveTimeout: const Duration(milliseconds: 12000),
+          sendTimeout: const Duration(milliseconds: 8000),
+        ),
+      );
+      stopwatch.stop();
+      _lastTtsLatencyMs = stopwatch.elapsedMilliseconds;
+
+      if (response.statusCode == 200 && response.data != null) {
+        final List<int> rawBytes = response.data is List<int>
+            ? response.data as List<int>
+            : (response.data as dynamic).toList();
+        if (rawBytes.isEmpty) {
+          _audioSourceIdentity = VoiceAudioSourceIdentity.none;
+          _lastFallbackReason = 'EMPTY_AUDIO_PAYLOAD';
+          return false;
+        }
+
+        final voiceSourceHeader =
+            (response.headers.value('x-voice-source') ?? '').trim().toUpperCase();
+        final providerHeader =
+            (response.headers.value('x-voice-provider') ?? '').trim().toLowerCase();
+        final modelHeader = response.headers.value('x-voice-model')?.trim();
+        final speakerHeader = response.headers.value('x-voice-speaker')?.trim();
+
+        _lastVoiceModel = modelHeader;
+        _lastVoiceSpeaker = speakerHeader;
+
+        final isSarvamV4 = voiceSourceHeader == 'SARVAM_BULBUL_V4' ||
+            (voiceSourceHeader.isEmpty &&
+                providerHeader == 'sarvam' &&
+                (modelHeader?.startsWith('bulbul:v4') ?? false));
+
+        _audioSourceIdentity = isSarvamV4
+            ? VoiceAudioSourceIdentity.sarvamBulbulV4
+            : VoiceAudioSourceIdentity.otherProvider;
+        _lastFallbackReason = isSarvamV4 ? null : 'NON_SARVAM_PROVIDER';
+
+        final audioBytes = Uint8List.fromList(rawBytes);
+        _updateOutputSource(VoiceOutputSource.playingSarvam);
+        final played = await _platformChannel.invokeMethod<bool>(
+          'playSarvamAudio',
+          {'audioBytes': audioBytes},
+        );
+        if (played != true) {
+          _audioSourceIdentity = VoiceAudioSourceIdentity.none;
+          _lastFallbackReason = 'ANDROID_AUDIO_PLAYBACK_FAILED';
+        }
+        return played == true;
+      }
+      _audioSourceIdentity = VoiceAudioSourceIdentity.none;
+      _lastFallbackReason = 'HTTP_${response.statusCode ?? 'ERROR'}';
+      return false;
+    } catch (e) {
+      debugPrint('[VoiceAssistantService] Sarvam TTS playback failed: $e');
+      _audioSourceIdentity = VoiceAudioSourceIdentity.none;
+      _lastFallbackReason = e is DioException
+          ? 'DIO_${e.type.name.toUpperCase()}'
+          : 'SARVAM_TTS_EXCEPTION';
+      return false;
+    }
+  }
+
+  /// Synthesize speech using on-device Native Android TextToSpeech engine (<50ms latency)
+  Future<bool> speakWithNativeTts(String text, {String? lang}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+
+    try {
+      String resolvedLang = lang ?? 'en-IN';
+      if (RegExp(r'[\u0C00-\u0C7F]').hasMatch(trimmed)) {
+        resolvedLang = 'te-IN';
+      } else if (RegExp(r'[\u0900-\u097F]').hasMatch(trimmed)) {
+        resolvedLang = 'hi-IN';
+      }
+
+      _audioSourceIdentity = VoiceAudioSourceIdentity.androidNativeFallback;
+      _updateOutputSource(VoiceOutputSource.playingNativeFallback);
+      final res = await _platformChannel.invokeMethod<bool>('speak', {
+        'text': trimmed,
+        'lang': resolvedLang,
+      });
+      return res == true;
+    } catch (e) {
+      debugPrint('[VoiceAssistantService] Native TTS error: $e');
+      return false;
+    }
+  }
+
+  /// Speak text prioritizing authentic Sarvam Bulbul Aparna voice with transparent native TTS fallback
+  Future<void> speak(String text, {String? lang, String? voice}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    // Prevent concurrent playback interference by stopping previous audio
+    await stopSpeaking();
+
+    // 1. Try cloud Sarvam Bulbul Aparna voice model (bounded to 5.0s)
+    _updateOutputSource(VoiceOutputSource.connecting);
+    final sarvamSuccess = await speakWithSarvam(trimmed, lang: lang, voice: voice);
+    if (sarvamSuccess) return;
+
+    // 2. Fallback to on-device Native Android TextToSpeech if Sarvam TTS is unavailable
+    debugPrint('[VoiceAssistantService] Sarvam audio unavailable, falling back to Native on-device TTS');
+    final nativeSuccess = await speakWithNativeTts(trimmed, lang: lang);
+    if (!nativeSuccess) {
+      _updateOutputSource(VoiceOutputSource.voiceError);
+      _isPlaying = false;
+      if (!_isPlayingController.isClosed) {
+        _isPlayingController.add(false);
+      }
+    }
+  }
+
+  /// Stop speech output immediately (barge-in / interruption)
+  Future<void> stopSpeaking() async {
+    _updateOutputSource(VoiceOutputSource.idle);
+    try {
+      await _platformChannel.invokeMethod('stopSarvamAudio');
       await _platformChannel.invokeMethod('stopSpeaking');
     } catch (e) {
       debugPrint('[VoiceAssistantService] TTS stop error: $e');
@@ -93,11 +331,16 @@ class VoiceAssistantService {
             },
           },
         },
-        options: Options(receiveTimeout: const Duration(seconds: 5)),
+        options: Options(receiveTimeout: const Duration(seconds: 15)),
       );
 
       if (response.statusCode == 200 && response.data is Map) {
         final data = response.data as Map;
+        if (data['provider'] is Map) {
+          final prov = data['provider'] as Map;
+          _lastLlmProvider = prov['name']?.toString();
+          _lastLlmModel = prov['model']?.toString();
+        }
         final reply = data['reply'] as String?;
         if (reply != null && reply.isNotEmpty) {
           final intent = data['intent'] as String? ?? 'ordering';

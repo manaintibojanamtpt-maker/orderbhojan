@@ -383,9 +383,12 @@ class _OrdersScreenState extends State<OrdersScreen>
                           elevation: 0,
                           visualDensity: VisualDensity.compact,
                         ),
-                        child: const Text(
-                          'Track Live',
-                          style: TextStyle(
+                        child: Text(
+                          order.paymentMode.toLowerCase().contains('direct upi') &&
+                                  order.paymentMode.toLowerCase().contains('pending')
+                              ? 'Pay via UPI'
+                              : 'Track Live',
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),

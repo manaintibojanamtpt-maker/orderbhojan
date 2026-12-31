@@ -10,6 +10,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dimens.dart';
 import '../../../../core/widgets/bhojan_button.dart';
 import '../../../../core/widgets/veg_badge.dart';
+import '../../../checkout/domain/checkout_quote_coordinator.dart';
 import '../../../checkout/presentation/widgets/compact_checkout_footer.dart';
 import '../../../home/presentation/widgets/location_selector_sheet.dart';
 import '../../../kitchen/data/repositories/kitchen_repository.dart';
@@ -155,6 +156,8 @@ class _CartScreenState extends State<CartScreen> {
             'orderType': 'delivery',
             'deliveryType': 'asap',
             'deliveryTimeSlot': '',
+            if (cartState.promoCode != null && cartState.promoCode!.isNotEmpty)
+              'couponCode': cartState.promoCode,
             'deliveryAddress': {
               'lat': userCoords['lat'],
               'lng': userCoords['lng'],
@@ -166,6 +169,7 @@ class _CartScreenState extends State<CartScreen> {
                     })
                 .toList(),
           },
+          options: Options(receiveTimeout: const Duration(seconds: 15)),
         );
         if (resp.statusCode == 200 && resp.data is Map && mounted) {
           final data = resp.data as Map;
@@ -181,7 +185,13 @@ class _CartScreenState extends State<CartScreen> {
             quote = Map<String, dynamic>.from(data['quote'] as Map);
           }
 
-          if (quote != null) {
+          if (quote != null &&
+              CheckoutQuoteCoordinator.isValidQuoteEnvelope(quote) &&
+              !CheckoutQuoteCoordinator.isQuoteUnserviceable(quote)) {
+            quote['expiresAt'] ??= DateTime.now()
+                .toUtc()
+                .add(const Duration(minutes: 5))
+                .toIso8601String();
             final serverDelFee = (quote['deliveryFee'] as num?)?.toInt();
             final serverPackFee = (quote['packagingFee'] as num?)?.toInt();
             final serverGst = (quote['gstAmount'] as num?)?.round();

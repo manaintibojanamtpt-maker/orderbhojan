@@ -69,14 +69,12 @@ class _AmbientVoiceOverlayState extends State<AmbientVoiceOverlay> {
                           duration: const Duration(milliseconds: 240),
                           opacity: shouldShow ? 1.0 : 0.0,
                           child: shouldShow
-                              ? (isCompact
-                                  ? _buildCompactPill(state)
-                                  : AmbientVoiceCapsule(
-                                      state: state,
-                                      onMinimize: () {
-                                        setState(() => _isManuallyMinimized = true);
-                                      },
-                                    ))
+                              ? AmbientVoiceCapsule(
+                                  state: state,
+                                  onMinimize: () {
+                                    setState(() => _isManuallyMinimized = true);
+                                  },
+                                )
                               : const SizedBox.shrink(),
                         ),
                       ),

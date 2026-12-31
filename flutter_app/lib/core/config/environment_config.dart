@@ -15,11 +15,19 @@ class EnvironmentConfig {
       'bhojanos-prod.firebasestorage.app';
   static const String functionsRegion = 'asia-south1';
 
-  // Backend API Base URLs (Render Marketplace Production Backend)
-  static const String marketplaceBaseUrl =
-      'https://manaintibojanam-backend.onrender.com';
+  // Backend API Base URLs (Render Marketplace Production Backend by default;
+  // override via --dart-define=API_BASE_URL=http://127.0.0.1:8080 for local E2E)
+  static const String marketplaceBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://manaintibojanam-backend.onrender.com',
+  );
 
   static String get apiBaseUrl => marketplaceBaseUrl;
+
+  static const bool googleMapsFlutterEnabled = bool.fromEnvironment(
+    'GOOGLE_MAPS_FLUTTER_ENABLED',
+    defaultValue: false,
+  );
 
   // Network Timeouts
   static const Duration connectTimeout = Duration(seconds: 15);

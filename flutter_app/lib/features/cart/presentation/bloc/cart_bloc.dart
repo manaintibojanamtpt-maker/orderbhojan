@@ -1,4 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/services/preferences_service.dart';
 import '../../domain/entities/cart_item.dart';
 import 'cart_event.dart';
 import 'cart_state.dart';
@@ -9,6 +11,10 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     on<UpdateQuantityRequested>(_onUpdateQuantityRequested);
     on<RemoveFromCartRequested>(_onRemoveFromCartRequested);
     on<ClearCartRequested>(_onClearCartRequested);
+    on<EnforcePureVegCartRequested>(_onEnforcePureVegCartRequested);
+    on<ApplyCouponRequested>(_onApplyCouponRequested);
+    on<RemoveCouponRequested>(_onRemoveCouponRequested);
+    on<UpdateCartDistanceRequested>(_onUpdateCartDistanceRequested);
   }
 
   void _onAddToCartRequested(
@@ -16,6 +22,12 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     Emitter<CartState> emit,
   ) {
     final newItem = event.item;
+    if (sl.isRegistered<PreferencesService>() &&
+        sl<PreferencesService>().isPureVeg() &&
+        !newItem.isVeg) {
+      // Fail closed: block non-veg additions while Pure Veg Mode is active.
+      return;
+    }
     // If cart is from another kitchen, prompt/replace
     final isNewKitchen =
         state.kitchenId != null && state.kitchenId != newItem.kitchenId;
@@ -40,6 +52,8 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       kitchenId: newItem.kitchenId,
       kitchenName: newItem.kitchenName,
       billingConfig: newItem.billingConfig,
+      clearPromo: isNewKitchen,
+      clearServerQuote: isNewKitchen,
     ));
   }
 
@@ -61,7 +75,10 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     if (currentList.isEmpty) {
       emit(const CartState());
     } else {
-      emit(state.copyWith(items: currentList));
+      emit(state.copyWith(
+        items: currentList,
+        clearServerQuote: true,
+      ));
     }
   }
 
@@ -75,7 +92,10 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     if (currentList.isEmpty) {
       emit(const CartState());
     } else {
-      emit(state.copyWith(items: currentList));
+      emit(state.copyWith(
+        items: currentList,
+        clearServerQuote: true,
+      ));
     }
   }
 
@@ -84,5 +104,53 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     Emitter<CartState> emit,
   ) {
     emit(const CartState());
+  }
+
+  void _onEnforcePureVegCartRequested(
+    EnforcePureVegCartRequested event,
+    Emitter<CartState> emit,
+  ) {
+    if (state.items.isEmpty) return;
+    final vegOnlyItems = state.items.where((i) => i.isVeg).toList();
+    if (vegOnlyItems.length == state.items.length) return;
+    if (vegOnlyItems.isEmpty) {
+      emit(const CartState());
+    } else {
+      emit(state.copyWith(
+        items: vegOnlyItems,
+        clearServerQuote: true,
+      ));
+    }
+  }
+
+  void _onApplyCouponRequested(
+    ApplyCouponRequested event,
+    Emitter<CartState> emit,
+  ) {
+    emit(state.copyWith(
+      promoCode: event.promoCode,
+      discountAmount: event.discountAmount,
+    ));
+  }
+
+  void _onRemoveCouponRequested(
+    RemoveCouponRequested event,
+    Emitter<CartState> emit,
+  ) {
+    emit(state.copyWith(clearPromo: true));
+  }
+
+  void _onUpdateCartDistanceRequested(
+    UpdateCartDistanceRequested event,
+    Emitter<CartState> emit,
+  ) {
+    emit(state.copyWith(
+      distanceKm: event.distanceKm,
+      serverDeliveryFee: event.serverDeliveryFee,
+      serverPackagingFee: event.serverPackagingFee,
+      serverGstAmount: event.serverGstAmount,
+      serverGrandTotal: event.serverGrandTotal,
+      serverQuote: event.serverQuote,
+    ));
   }
 }

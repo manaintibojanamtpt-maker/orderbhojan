@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../app/routes/app_router.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/services/preferences_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dimens.dart';
 import '../bloc/auth_bloc.dart';
@@ -78,6 +80,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     return BlocListener<AuthBloc, AuthState>(
       listener: (context, state) {
         if (state is Authenticated) {
+          try {
+            sl<PreferencesService>().setCompletedOnboarding(true);
+          } catch (_) {}
           context.go(AppRoutes.home);
         } else if (state is AuthFailureState) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -90,112 +95,172 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       },
       child: Scaffold(
         backgroundColor: BhojanColors.scaffoldBackground,
-        appBar: AppBar(
-          backgroundColor: BhojanColors.scaffoldBackground,
-          elevation: 0,
-          leadingWidth: 150,
-          leading: Padding(
-            padding: const EdgeInsets.only(left: BhojanDimens.space16),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    color: BhojanColors.primary,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.restaurant,
-                      size: 18,
-                      color: Colors.white,
-                    ),
+        body: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Signature Curved Green Gradient Hero Header (Reference Food Delivery Design)
+              Container(
+                decoration: const BoxDecoration(
+                  gradient: BhojanColors.heroGradient,
+                  borderRadius: BorderRadius.vertical(
+                    bottom: Radius.circular(36),
                   ),
                 ),
-                const SizedBox(width: 8),
-                const Text(
-                  'OrderBhojan',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: BhojanColors.primary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton.icon(
-              onPressed: () {
-                context.read<AuthBloc>().add(AuthGuestAccessRequested());
-              },
-              icon: const Text(
-                'Skip as Guest',
-                style: TextStyle(
-                  color: BhojanColors.primaryDark,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
-              ),
-              label: const Icon(
-                Icons.arrow_forward,
-                size: 16,
-                color: BhojanColors.primaryDark,
-              ),
-            ),
-            const SizedBox(width: BhojanDimens.space8),
-          ],
-        ),
-        body: SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Fast login security pill
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: BhojanDimens.space16,
-                    vertical: BhojanDimens.space8,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: BhojanColors.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Top Bar: Brand & Skip Button
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: BhojanColors.vegGreen,
-                                shape: BoxShape.circle,
-                              ),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.soup_kitchen,
+                                      size: 22,
+                                      color: BhojanColors.oliveGreen,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                RichText(
+                                  text: const TextSpan(
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                      letterSpacing: -0.3,
+                                    ),
+                                    children: [
+                                      TextSpan(text: 'Order'),
+                                      TextSpan(
+                                        text: 'Bhojan',
+                                        style: TextStyle(color: Color(0xFFC5E89B)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'FAST LOGIN • FIREBASE SECURE',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: BhojanColors.onSurfaceVariant,
-                                letterSpacing: 0.5,
+                            InkWell(
+                              onTap: () {
+                                context.read<AuthBloc>().add(AuthGuestAccessRequested());
+                              },
+                              borderRadius: BorderRadius.circular(20),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.18),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white.withOpacity(0.3), width: 0.8),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Skip as Guest',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    SizedBox(width: 4),
+                                    Icon(Icons.arrow_forward, size: 14, color: Colors.white),
+                                  ],
+                                ),
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
+
+                        const SizedBox(height: 24),
+
+                        // Headline & Value Prop
+                        const Text(
+                          'Hot meals,\nright at your door.',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            height: 1.15,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Small-batch, slow-simmered regional delicacies prepared with love by authentic home kitchens.',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: Color(0xFFE5F2DA),
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+              ),
+
+              const SizedBox(height: 16),
+
+              // Fast login security pill
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: BhojanDimens.space16,
+                  vertical: BhojanDimens.space4,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: BhojanColors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: BhojanColors.vegGreen,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'FAST LOGIN • FIREBASE SECURE',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: BhojanColors.onSurfaceVariant,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
                 // Carousel Slides
                 SizedBox(
@@ -398,58 +463,74 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         ),
                         const SizedBox(height: BhojanDimens.space20),
 
-                        // Google Sign-In Button
+                        // Google Sign-In Button (Gradient Pill Reference Design)
                         BlocBuilder<AuthBloc, AuthState>(
                           builder: (context, state) {
                             final isLoading = state is AuthLoading;
                             return SizedBox(
                               height: 52,
-                              child: ElevatedButton(
-                                onPressed: isLoading
-                                    ? null
-                                    : () {
-                                        context
-                                            .read<AuthBloc>()
-                                            .add(AuthGoogleSignInRequested());
-                                      },
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: BhojanColors.primary,
-                                  foregroundColor: BhojanColors.onPrimary,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BhojanDimens.roundedPill,
-                                  ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: BhojanColors.buttonGradient,
+                                  borderRadius: BhojanDimens.roundedPill,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: BhojanColors.oliveGreen.withOpacity(0.35),
+                                      blurRadius: 12,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
                                 ),
-                                child: isLoading
-                                    ? const SizedBox(
-                                        height: 22,
-                                        width: 22,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.5,
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                  Colors.white),
-                                        ),
-                                      )
-                                    : const Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Icon(
-                                            Icons.login,
-                                            size: 20,
-                                            color: Colors.white,
+                                child: ElevatedButton(
+                                  onPressed: isLoading
+                                      ? null
+                                      : () {
+                                          context
+                                              .read<AuthBloc>()
+                                              .add(AuthGoogleSignInRequested());
+                                        },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.transparent,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shadowColor: Colors.transparent,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BhojanDimens.roundedPill,
+                                    ),
+                                  ),
+                                  child: isLoading
+                                      ? const SizedBox(
+                                          height: 22,
+                                          width: 22,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            valueColor:
+                                                AlwaysStoppedAnimation<Color>(
+                                                    Colors.white),
                                           ),
-                                          SizedBox(width: 10),
-                                          Text(
-                                            'Continue with Google',
-                                            style: TextStyle(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w600,
+                                        )
+                                      : const Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.login,
+                                              size: 20,
+                                              color: Colors.white,
                                             ),
-                                          ),
-                                        ],
-                                      ),
+                                            SizedBox(width: 10),
+                                            Text(
+                                              'Continue with Google',
+                                              style: TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.white,
+                                                letterSpacing: 0.2,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                ),
                               ),
                             );
                           },
@@ -536,8 +617,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildAssuranceBadge({

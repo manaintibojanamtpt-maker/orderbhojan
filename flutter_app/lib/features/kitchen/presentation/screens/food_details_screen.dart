@@ -11,8 +11,10 @@ import '../../../../core/widgets/veg_badge.dart';
 import '../../../cart/domain/entities/cart_item.dart';
 import '../../../cart/presentation/bloc/cart_bloc.dart';
 import '../../../cart/presentation/bloc/cart_event.dart';
+import '../../../checkout/domain/billing_config.dart';
 import '../../data/models/dish_item.dart';
 import '../../data/repositories/kitchen_repository.dart';
+import '../../domain/entities/kitchen.dart';
 
 class FoodDetailsScreen extends StatefulWidget {
   final String dishId;
@@ -26,6 +28,7 @@ class FoodDetailsScreen extends StatefulWidget {
 class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
   final KitchenRepository _kitchenRepository = sl<KitchenRepository>();
   DishItem? _dish;
+  Kitchen? _kitchen;
   bool _isLoading = true;
   bool _isFavorite = false;
 
@@ -58,8 +61,13 @@ class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
   Future<void> _loadDish() async {
     setState(() => _isLoading = true);
     final dish = await _kitchenRepository.getDishById(widget.dishId);
+    Kitchen? kitchen;
+    if (dish != null && dish.kitchenId.isNotEmpty) {
+      kitchen = await _kitchenRepository.getKitchenById(dish.kitchenId);
+    }
     setState(() {
       _dish = dish;
+      _kitchen = kitchen;
       if (dish != null) {
         if (dish.portionOptions.isNotEmpty) {
           _selectedPortion = dish.portionOptions.first;
@@ -243,34 +251,41 @@ class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
                                 isVeg: _dish!.isVeg,
                                 customizationSummary: _customizationSummary,
                                 kitchenId: _dish!.kitchenId,
-                                kitchenName: "Ammachi's Authentic Kitchen",
+                                kitchenName: _kitchen?.name ?? "Authentic Home Kitchen",
+                                billingConfig: BillingConfig(
+                                  gstPercent: _kitchen?.gstPercent ?? 0,
+                                  packagingFee: _kitchen?.packagingFee ?? 10,
+                                  baseDeliveryFee: _kitchen?.baseDeliveryFee ?? 40,
+                                  freeDeliveryRadiusKm: _kitchen?.freeDeliveryRadiusKm ?? 2.0,
+                                  baseDeliveryRadiusKm: 7.0,
+                                  maxDeliveryRadiusKm: _kitchen?.maxDeliveryRadiusKm ?? 15.0,
+                                  additionalFeePerKm: 10,
+                                ),
                               ),
                             ),
                           );
 
+                      ScaffoldMessenger.of(context).clearSnackBars();
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text('${_dish!.name} added to cart!'),
                           backgroundColor: BhojanColors.primaryDark,
-                          duration: const Duration(seconds: 2),
-                          action: SnackBarAction(
-                            label: 'VIEW CART',
-                            textColor: Colors.white,
-                            onPressed: () => context.go(AppRoutes.cart),
-                          ),
+                          duration: const Duration(milliseconds: 1500),
+                          behavior: SnackBarBehavior.floating,
+                          margin: const EdgeInsets.fromLTRB(16, 0, 16, 80),
                         ),
                       );
 
                       context.pop();
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: BhojanColors.primary,
+                      backgroundColor: BhojanColors.oliveGreen,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(24),
                       ),
-                      elevation: 0,
+                      elevation: 2,
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,

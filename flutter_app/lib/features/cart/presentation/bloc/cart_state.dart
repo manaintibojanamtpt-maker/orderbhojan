@@ -10,15 +10,25 @@ class CartState extends Equatable {
   final int discountAmount;
   final BillingConfig billingConfig;
   final double? distanceKm;
+  final int? serverDeliveryFee;
+  final int? serverPackagingFee;
+  final int? serverGstAmount;
+  final int? serverGrandTotal;
+  final Map<String, dynamic>? serverQuote;
 
   const CartState({
     this.items = const [],
     this.kitchenId,
     this.kitchenName,
-    this.promoCode = 'BHOJAN50',
-    this.discountAmount = 100,
+    this.promoCode,
+    this.discountAmount = 0,
     this.billingConfig = const BillingConfig(),
     this.distanceKm,
+    this.serverDeliveryFee,
+    this.serverPackagingFee,
+    this.serverGstAmount,
+    this.serverGrandTotal,
+    this.serverQuote,
   });
 
   bool get isEmpty => items.isEmpty;
@@ -29,42 +39,46 @@ class CartState extends Equatable {
   // checkout display always matches the server's calculation policy.
   int get deliveryFee {
     if (subtotal == 0) return 0;
-    final dist = distanceKm ?? 0.0;
-    final fee = billingConfig.deliveryFeeForDistance(dist);
-    return fee < 0 ? 0 : fee;
+    if (serverDeliveryFee != null) return serverDeliveryFee!;
+    if (distanceKm == null) {
+      // Never assume distance 0.0 (FREE) when location is unresolved.
+      // Default to the tenant's base delivery fee (₹40).
+      return billingConfig.baseDeliveryFee;
+    }
+    final fee = billingConfig.deliveryFeeForDistance(distanceKm!);
+    if (fee < 0) {
+      // Outside standard radius, default to tenant base delivery fee, never ₹0 (FREE).
+      return billingConfig.baseDeliveryFee;
+    }
+    return fee;
   }
 
-  int get packagingFee => billingConfig.packagingFeeFor(subtotal);
-  int get gstAmount => billingConfig.gstAmountOn(subtotal);
+  int get packagingFee =>
+      serverPackagingFee ?? billingConfig.packagingFeeFor(subtotal);
 
-  int get effectiveDiscount => subtotal > 249 ? discountAmount : 0;
+  int get gstAmount =>
+      serverGstAmount ?? billingConfig.gstAmountOn(subtotal);
 
-  /// Authoritative total from tenant billing config.
-  /// This is what the checkout screen should display — no other code recalculates.
+  int get effectiveDiscount => discountAmount;
+
+  /// Authoritative total from tenant billing config or server quote.
+  /// This is what the cart & checkout screen display — no other code recalculates.
   int get grandTotal {
     if (subtotal == 0) return 0;
-    final dist = distanceKm ?? 0.0;
-    final fee = billingConfig.deliveryFeeForDistance(dist);
-    if (fee < 0) return 0; // treat out-of-zone as zero until gate is shown
+    if (serverGrandTotal != null && serverGrandTotal! > 0) {
+      return serverGrandTotal!;
+    }
     return subtotal +
-        fee +
+        deliveryFee +
         packagingFee +
         gstAmount -
         effectiveDiscount;
   }
 
-  /// Authoritative total computed from tenant billing config.
-  /// Returns null when the customer address is outside the tenant's delivery zone.
+  /// Authoritative total computed from tenant billing config or server quote.
   int? authoritativeTotal() {
     if (subtotal == 0) return null;
-    final dist = distanceKm ?? 0.0;
-    final fee = billingConfig.deliveryFeeForDistance(dist);
-    if (fee < 0) return null; // unserviceable
-    return subtotal +
-        fee +
-        packagingFee +
-        gstAmount -
-        effectiveDiscount;
+    return grandTotal;
   }
 
   CartState copyWith({
@@ -75,15 +89,27 @@ class CartState extends Equatable {
     int? discountAmount,
     BillingConfig? billingConfig,
     double? distanceKm,
+    int? serverDeliveryFee,
+    int? serverPackagingFee,
+    int? serverGstAmount,
+    int? serverGrandTotal,
+    Map<String, dynamic>? serverQuote,
+    bool clearPromo = false,
+    bool clearServerQuote = false,
   }) {
     return CartState(
       items: items ?? this.items,
       kitchenId: kitchenId ?? this.kitchenId,
       kitchenName: kitchenName ?? this.kitchenName,
-      promoCode: promoCode ?? this.promoCode,
-      discountAmount: discountAmount ?? this.discountAmount,
+      promoCode: clearPromo ? null : (promoCode ?? this.promoCode),
+      discountAmount: clearPromo ? 0 : (discountAmount ?? this.discountAmount),
       billingConfig: billingConfig ?? this.billingConfig,
-      distanceKm: distanceKm ?? this.distanceKm,
+      distanceKm: clearServerQuote ? null : (distanceKm ?? this.distanceKm),
+      serverDeliveryFee: clearServerQuote ? null : (serverDeliveryFee ?? this.serverDeliveryFee),
+      serverPackagingFee: clearServerQuote ? null : (serverPackagingFee ?? this.serverPackagingFee),
+      serverGstAmount: clearServerQuote ? null : (serverGstAmount ?? this.serverGstAmount),
+      serverGrandTotal: clearServerQuote ? null : (serverGrandTotal ?? this.serverGrandTotal),
+      serverQuote: clearServerQuote ? null : (serverQuote ?? this.serverQuote),
     );
   }
 
@@ -96,5 +122,10 @@ class CartState extends Equatable {
         discountAmount,
         billingConfig,
         distanceKm,
+        serverDeliveryFee,
+        serverPackagingFee,
+        serverGstAmount,
+        serverGrandTotal,
+        serverQuote,
       ];
 }

@@ -9,11 +9,17 @@ import '../../../../core/theme/app_dimens.dart';
 import '../../../../core/widgets/veg_badge.dart';
 import '../../domain/entities/customer_order.dart';
 import '../../domain/repositories/orders_repository.dart';
+import '../widgets/post_delivery_feedback_sheet.dart';
 
 class OrderTrackingScreen extends StatefulWidget {
   final String orderId;
+  final bool openFeedbackOnStart;
 
-  const OrderTrackingScreen({super.key, required this.orderId});
+  const OrderTrackingScreen({
+    super.key,
+    required this.orderId,
+    this.openFeedbackOnStart = false,
+  });
 
   @override
   State<OrderTrackingScreen> createState() => _OrderTrackingScreenState();
@@ -30,6 +36,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
   Timer? _pollTimer;
   bool _isFetchingLiveStatus = false;
   String? _lastAnnouncedStatus;
+  bool _didAutoOpenFeedback = false;
+  bool _feedbackDismissedLocally = false;
 
   static const Set<String> _terminalStatuses = {
     'delivered',
@@ -231,6 +239,36 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
     }
   }
 
+  void _maybeAutoOpenFeedback(CustomerOrder order) {
+    if (!widget.openFeedbackOnStart || _didAutoOpenFeedback) return;
+    if (!order.shouldPromptForFeedback || _feedbackDismissedLocally) return;
+    _didAutoOpenFeedback = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _openFeedbackSheet(order);
+      }
+    });
+  }
+
+  Future<void> _openFeedbackSheet(CustomerOrder order) async {
+    final submitted = await showPostDeliveryFeedbackSheet(
+      context: context,
+      order: order,
+      repository: sl<OrdersRepository>(),
+    );
+    if (submitted == true && mounted) {
+      setState(() {
+        _order = (_order ?? order).copyWith(feedbackSubmitted: true);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Thank you for rating your meal!'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   void _initLiveTracking() {
     final repo = sl<OrdersRepository>();
 
@@ -241,6 +279,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
           _order = order;
           _isLoading = false;
         });
+        _maybeAutoOpenFeedback(order);
       }
     });
 
@@ -430,7 +469,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
                                   size: 16, color: Colors.white70),
                               const SizedBox(width: 4),
                               Text(
-                                order.eta,
+                                order.status == 'cancelled'
+                                    ? 'Cancelled'
+                                    : order.eta,
                                 style: const TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
@@ -443,8 +484,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
                       ),
                   const SizedBox(height: 14),
                   Text(
-                    order.status == 'placed'
-                        ? 'Order Placed with Kitchen'
+                    order.status == 'cancelled'
+                        ? 'Order Cancelled'
+                        : order.status == 'placed'
+                            ? 'Order Placed with Kitchen'
                         : order.status == 'confirmed'
                             ? 'Order Confirmed by Kitchen'
                             : order.status == 'cooking'
@@ -464,8 +507,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    order.status == 'placed'
-                        ? 'Waiting for kitchen to review and accept your order'
+                    order.status == 'cancelled'
+                        ? 'This order has been cancelled.'
+                        : order.status == 'placed'
+                            ? 'Waiting for kitchen to review and accept your order'
                         : order.status == 'confirmed'
                             ? 'Kitchen accepted your order and will start cooking soon'
                             : order.status == 'cooking'
@@ -570,6 +615,18 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
                 ],
               ),
             ),
+
+            if (order.shouldPromptForFeedback && !_feedbackDismissedLocally) ...[
+              const SizedBox(height: 16),
+              PostDeliveryFeedbackCard(
+                order: order,
+                onRateNow: () => _openFeedbackSheet(order),
+                onDismiss: () async {
+                  setState(() => _feedbackDismissedLocally = true);
+                  await sl<OrdersRepository>().dismissFeedbackPrompt(order.id);
+                },
+              ),
+            ],
 
             if (order.delivery != null && order.delivery!.hasAnyInfo) ...[
               const SizedBox(height: 16),

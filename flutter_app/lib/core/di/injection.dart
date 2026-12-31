@@ -22,6 +22,7 @@ import '../../features/assistant/presentation/bloc/voice_assistant_bloc.dart';
 import '../config/environment_config.dart';
 import '../network/api_latency_tracker.dart';
 import '../services/preferences_service.dart';
+import '../services/push_notification_service.dart';
 
 final GetIt sl = GetIt.instance;
 
@@ -40,6 +41,17 @@ Future<void> configureDependencies({required bool firebaseInitialized}) async {
   if (!sl.isRegistered<PreferencesService>()) {
     sl.registerLazySingleton<PreferencesService>(
       () => PreferencesService(sl<SharedPreferences>()),
+    );
+  }
+
+  if (!sl.isRegistered<PushNotificationService>()) {
+    sl.registerLazySingleton<PushNotificationService>(
+      () => PushNotificationService(
+        dio: sl<Dio>(),
+        auth: firebaseInitialized && sl.isRegistered<FirebaseAuth>()
+            ? sl<FirebaseAuth>()
+            : null,
+      ),
     );
   }
 

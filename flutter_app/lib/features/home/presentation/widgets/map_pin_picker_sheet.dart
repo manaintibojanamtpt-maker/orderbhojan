@@ -1,17 +1,26 @@
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import '../../../../core/config/environment_config.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/services/preferences_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dimens.dart';
 import '../../../../core/widgets/bhojan_button.dart';
+import '../../../location/domain/models/delivery_location.dart';
+import '../../../location/domain/repositories/location_repository.dart';
 
+/// Location confirmation sheet backed by real GPS & backend geocoding.
+/// Interactive map tile rendering is intentionally omitted until a map SDK
+/// (e.g. google_maps_flutter or flutter_map) is configured in pubspec.yaml.
 class MapPinPickerSheet extends StatefulWidget {
   final ValueChanged<String> onLocationConfirmed;
 
   const MapPinPickerSheet({super.key, required this.onLocationConfirmed});
 
-  static Future<void> show(BuildContext context,
-      {required ValueChanged<String> onLocationConfirmed}) {
+  static Future<void> show(
+    BuildContext context, {
+    required ValueChanged<String> onLocationConfirmed,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -26,10 +35,16 @@ class MapPinPickerSheet extends StatefulWidget {
 }
 
 class _MapPinPickerSheetState extends State<MapPinPickerSheet> {
-  double _lat = 18.499594;
-  double _lng = 73.978589;
+  double? _lat;
+  double? _lng;
   String _selectedTag = 'Home';
+  bool _isDetecting = false;
+  bool _isSearching = false;
+  String? _statusMessage;
+  List<DeliveryLocation> _candidates = [];
+  GoogleMapController? _mapController;
 
+  final TextEditingController _searchController = TextEditingController();
   final TextEditingController _flatController = TextEditingController();
   final TextEditingController _landmarkController = TextEditingController();
   late final TextEditingController _areaController;
@@ -37,59 +52,122 @@ class _MapPinPickerSheetState extends State<MapPinPickerSheet> {
   @override
   void initState() {
     super.initState();
-    final activeCoords = sl<PreferencesService>().getActiveCoordinates();
-    if (activeCoords != null) {
-      _lat = activeCoords['lat']!;
-      _lng = activeCoords['lng']!;
+    final prefs = sl<PreferencesService>();
+    final activeCoords = prefs.getActiveCoordinates();
+    if (activeCoords != null &&
+        PreferencesService.isValidCoordinatePair(
+            activeCoords['lat'], activeCoords['lng'])) {
+      _lat = activeCoords['lat'];
+      _lng = activeCoords['lng'];
     }
-    final activeAddr = sl<PreferencesService>().getActiveAddress();
-    _areaController = TextEditingController(
-      text: activeAddr.isNotEmpty ? activeAddr : '',
-    );
-  }
-
-  void _nudge(double dLat, double dLng) {
-    setState(() {
-      _lat = double.parse((_lat + dLat).toStringAsFixed(4));
-      _lng = double.parse((_lng + dLng).toStringAsFixed(4));
-    });
+    final activeAddr = prefs.getActiveAddress();
+    _areaController = TextEditingController(text: activeAddr);
   }
 
   @override
   void dispose() {
+    _mapController?.dispose();
+    _searchController.dispose();
     _flatController.dispose();
     _landmarkController.dispose();
     _areaController.dispose();
     super.dispose();
   }
 
-  void _saveAddress() async {
+  Future<void> _detectCurrentGps() async {
+    setState(() {
+      _isDetecting = true;
+      _statusMessage = null;
+    });
+    try {
+      final loc = await sl<LocationRepository>().getCurrentGpsLocation();
+      if (!mounted) return;
+      setState(() {
+        _lat = loc.latitude;
+        _lng = loc.longitude;
+        _areaController.text = loc.formattedAddress;
+        _candidates = [];
+        _statusMessage = 'GPS fix verified';
+      });
+      if (loc.latitude != null && loc.longitude != null) {
+        await _mapController?.animateCamera(
+          CameraUpdate.newLatLngZoom(
+            LatLng(loc.latitude!, loc.longitude!),
+            16,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage =
+            'Could not obtain GPS fix. Search your locality below.';
+      });
+    } finally {
+      if (mounted) setState(() => _isDetecting = false);
+    }
+  }
+
+  Future<void> _searchGeocode() async {
+    final query = _searchController.text.trim();
+    if (query.length < 3) return;
+    setState(() {
+      _isSearching = true;
+      _statusMessage = null;
+    });
+    try {
+      final results = await sl<LocationRepository>().searchLocations(query);
+      if (!mounted) return;
+      setState(() {
+        _candidates = results;
+        if (results.isEmpty) {
+          _statusMessage = 'No matching locations found. Try adding city/PIN.';
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'Geocoding lookup failed. Please retry.';
+      });
+    } finally {
+      if (mounted) setState(() => _isSearching = false);
+    }
+  }
+
+  Future<void> _saveAddress() async {
     final flat = _flatController.text.trim();
     final landmark = _landmarkController.text.trim();
     final area = _areaController.text.trim();
 
+    if (area.isEmpty && flat.isEmpty) {
+      setState(() {
+        _statusMessage = 'Please detect GPS or search and select a locality.';
+      });
+      return;
+    }
+
     final parts = [
       if (flat.isNotEmpty) flat,
       if (landmark.isNotEmpty) 'Near $landmark',
-      area.isNotEmpty ? area : 'Bengaluru',
+      if (area.isNotEmpty) area,
     ];
-
     final fullAddress = parts.join(', ');
     final prefs = sl<PreferencesService>();
-    await prefs.setActiveAddress(fullAddress);
-    await prefs.setActiveCoordinates(_lat, _lng);
+    final hasValidCoords = PreferencesService.isValidCoordinatePair(_lat, _lng);
 
-    final currentSaved = prefs.getSavedAddresses();
-    final exists = currentSaved.any((a) => a['title'] == fullAddress);
-    if (!exists) {
-      await prefs.addSavedAddress({
-        'title': '$_selectedTag: ${flat.isNotEmpty ? flat : area}',
-        'address': fullAddress,
-        'tag': _selectedTag,
-        'lat': _lat.toString(),
-        'lng': _lng.toString(),
-      });
-    }
+    await prefs.setActiveLocation(
+      address: fullAddress,
+      lat: hasValidCoords ? _lat : null,
+      lng: hasValidCoords ? _lng : null,
+    );
+
+    await prefs.addSavedAddress({
+      'title': '$_selectedTag: ${flat.isNotEmpty ? flat : area}',
+      'address': fullAddress,
+      'tag': _selectedTag,
+      if (hasValidCoords) 'lat': _lat.toString(),
+      if (hasValidCoords) 'lng': _lng.toString(),
+    });
 
     if (mounted) {
       widget.onLocationConfirmed(fullAddress);
@@ -100,6 +178,7 @@ class _MapPinPickerSheetState extends State<MapPinPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final hasCoords = PreferencesService.isValidCoordinatePair(_lat, _lng);
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
@@ -108,383 +187,256 @@ class _MapPinPickerSheetState extends State<MapPinPickerSheet> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SafeArea(
-        child: Column(
-          children: [
-            // Handle Bar
-            Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 8),
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: BhojanColors.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: BhojanColors.outlineVariant,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-
-            // Header Title
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: Row(
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: BhojanColors.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.map_outlined,
-                      color: BhojanColors.primary,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
                   const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Confirm Delivery Map Pin',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: BhojanColors.onSurface,
-                          ),
-                        ),
-                        Text(
-                          'Fine-tune pin to your exact building entrance',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: BhojanColors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      'Confirm Delivery Location',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: BhojanColors.onSurface,
+                      ),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close,
-                        color: BhojanColors.onSurfaceVariant),
+                    icon: const Icon(Icons.close, size: 20),
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
-            ),
-            const Divider(color: BhojanColors.outline, height: 1),
-
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.only(
-                  left: 20,
-                  right: 20,
-                  top: 16,
-                  bottom: bottomInset + 16,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Interactive Map Canvas Simulation
-                    Container(
-                      height: 180,
-                      decoration: BoxDecoration(
-                        color: BhojanColors.primaryDark.withValues(alpha: 0.04),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: BhojanColors.outline),
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          // Grid Map Texture Lines
-                          Opacity(
-                            opacity: 0.15,
-                            child: GridPaper(
-                              color: BhojanColors.primary,
-                              divisions: 2,
-                              subdivisions: 1,
-                            ),
-                          ),
-                          // Pin Animation
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: BhojanColors.primary,
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: BhojanColors.primary
-                                          .withValues(alpha: 0.3),
-                                      blurRadius: 10,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: const Icon(
-                                  Icons.location_on,
-                                  color: BhojanColors.goldAccent,
-                                  size: 26,
-                                ),
-                              ),
-                              Container(
-                                width: 8,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                              ),
-                            ],
-                          ),
-                          // Coordinates Badge
-                          Positioned(
-                            bottom: 10,
-                            right: 12,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                    color: BhojanColors.outline, width: 0.8),
-                              ),
-                              child: Text(
-                                '$_lat, $_lng',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: BhojanColors.primary,
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Serviceable Zone Indicator
-                          Positioned(
-                            top: 10,
-                            left: 12,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: BhojanColors.vegGreenContainer,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.check_circle,
-                                      size: 12, color: BhojanColors.vegGreen),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Inti Bojanam Serviceable (2.1 km)',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: BhojanColors.vegGreen,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Map Nudge Controls (N, S, W, E - exactly as in web MapPinPicker)
-                    Row(
-                      children: [
-                        _buildNudgeBtn('N', () => _nudge(0.001, 0)),
-                        const SizedBox(width: 8),
-                        _buildNudgeBtn('S', () => _nudge(-0.001, 0)),
-                        const SizedBox(width: 8),
-                        _buildNudgeBtn('W', () => _nudge(0, -0.001)),
-                        const SizedBox(width: 8),
-                        _buildNudgeBtn('E', () => _nudge(0, 0.001)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              setState(() {
-                                _lat = 12.9716;
-                                _lng = 77.5946;
-                              });
-                            },
-                            icon: const Icon(Icons.my_location, size: 14),
-                            label: const Text('GPS Pin',
-                                style: TextStyle(fontSize: 11)),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: BhojanColors.primary,
-                              side:
-                                  const BorderSide(color: BhojanColors.outline),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-
-                    // Address Tag (Home, Work, Other)
-                    const Text(
-                      'SAVE AS',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
-                        color: BhojanColors.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: ['Home', 'Work', 'Other'].map((tag) {
-                        final isSelected = _selectedTag == tag;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(tag),
-                            selected: isSelected,
-                            selectedColor: BhojanColors.primaryContainer,
-                            backgroundColor: BhojanColors.surface,
-                            labelStyle: TextStyle(
-                              color: isSelected
-                                  ? BhojanColors.primaryDark
-                                  : BhojanColors.onSurface,
-                              fontWeight: isSelected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              fontSize: 12,
-                            ),
-                            side: BorderSide(
-                              color: isSelected
-                                  ? BhojanColors.primary
-                                  : BhojanColors.outline,
-                            ),
-                            onSelected: (val) {
-                              if (val) setState(() => _selectedTag = tag);
-                            },
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Flat / House No
-                    TextField(
-                      controller: _flatController,
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchGeocode(),
                       decoration: InputDecoration(
-                        labelText: 'House / Flat / Floor No. *',
-                        labelStyle: const TextStyle(
-                            fontSize: 13, color: BhojanColors.onSurfaceVariant),
-                        hintText: 'e.g. Flat 402, 4th Floor',
+                        hintText: 'Search area, street, city or PIN...',
+                        prefixIcon: const Icon(Icons.search, size: 20),
                         filled: true,
                         fillColor: BhojanColors.surface,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: BhojanColors.outline),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: BhojanColors.outline),
                         ),
                         contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                            horizontal: 12, vertical: 10),
                       ),
                     ),
-                    const SizedBox(height: 12),
-
-                    // Nearby Landmark
-                    TextField(
-                      controller: _landmarkController,
-                      decoration: InputDecoration(
-                        labelText: 'Nearby Landmark (Optional)',
-                        labelStyle: const TextStyle(
-                            fontSize: 13, color: BhojanColors.onSurfaceVariant),
-                        hintText: 'e.g. Opposite BDA Complex',
-                        filled: true,
-                        fillColor: BhojanColors.surface,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: BhojanColors.outline),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: BhojanColors.outline),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Area / Street
-                    TextField(
-                      controller: _areaController,
-                      decoration: InputDecoration(
-                        labelText: 'Street / Area / Locality',
-                        labelStyle: const TextStyle(
-                            fontSize: 13, color: BhojanColors.onSurfaceVariant),
-                        filled: true,
-                        fillColor: BhojanColors.surface,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: BhojanColors.outline),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide:
-                              const BorderSide(color: BhojanColors.outline),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Save Button
-                    BhojanButton(
-                      label: 'Save & Deliver to this Location',
-                      onPressed: _saveAddress,
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    onPressed: _isSearching ? null : _searchGeocode,
+                    icon: _isSearching
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.arrow_forward),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNudgeBtn(String label, VoidCallback onPressed) {
-    return SizedBox(
-      width: 38,
-      height: 38,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          padding: EdgeInsets.zero,
-          foregroundColor: BhojanColors.onSurface,
-          side: const BorderSide(color: BhojanColors.outline),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _isDetecting ? null : _detectCurrentGps,
+                icon: _isDetecting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.my_location, size: 18),
+                label: Text(_isDetecting
+                    ? 'Acquiring GPS...'
+                    : 'Use Current GPS Location'),
+              ),
+              if (_statusMessage != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _statusMessage!,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: BhojanColors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (_candidates.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: _candidates.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, idx) {
+                      final c = _candidates[idx];
+                      return ListTile(
+                        leading: const Icon(Icons.location_on_outlined),
+                        title: Text(c.formattedAddress, maxLines: 2),
+                        subtitle: Text(
+                            '${c.latitude?.toStringAsFixed(5) ?? "—"}, ${c.longitude?.toStringAsFixed(5) ?? "—"}'),
+                        onTap: () {
+                          setState(() {
+                            _lat = c.latitude;
+                            _lng = c.longitude;
+                            _areaController.text = c.formattedAddress;
+                            _candidates = [];
+                            _statusMessage = 'Location selected';
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 10),
+                if (EnvironmentConfig.googleMapsFlutterEnabled && hasCoords) ...[
+                  SizedBox(
+                    height: 180,
+                    child: ClipRRect(
+                      borderRadius: BhojanDimens.roundedCard,
+                      child: GoogleMap(
+                        initialCameraPosition: CameraPosition(
+                          target: LatLng(_lat!, _lng!),
+                          zoom: 16,
+                        ),
+                        myLocationEnabled: true,
+                        myLocationButtonEnabled: false,
+                        zoomControlsEnabled: true,
+                        onMapCreated: (c) => _mapController = c,
+                        markers: {
+                          Marker(
+                            markerId: const MarkerId('delivery_pin'),
+                            position: LatLng(_lat!, _lng!),
+                            draggable: true,
+                            onDragEnd: (pos) async {
+                              setState(() {
+                                _lat = pos.latitude;
+                                _lng = pos.longitude;
+                                _statusMessage = 'Updating address for pin...';
+                              });
+                              try {
+                                final addr = await sl<LocationRepository>()
+                                    .reverseGeocode(
+                                        lat: pos.latitude, lng: pos.longitude);
+                                if (!mounted) return;
+                                setState(() {
+                                  _areaController.text = addr;
+                                  _statusMessage = 'Pin updated';
+                                });
+                              } catch (_) {
+                                if (!mounted) return;
+                                setState(() => _statusMessage = 'Pin updated');
+                              }
+                            },
+                          ),
+                        },
+                        onTap: (pos) async {
+                          setState(() {
+                            _lat = pos.latitude;
+                            _lng = pos.longitude;
+                            _statusMessage = 'Updating address for pin...';
+                          });
+                          try {
+                            final addr = await sl<LocationRepository>()
+                                .reverseGeocode(
+                                    lat: pos.latitude, lng: pos.longitude);
+                            if (!mounted) return;
+                            setState(() {
+                              _areaController.text = addr;
+                              _statusMessage = 'Pin updated';
+                            });
+                          } catch (_) {
+                            if (!mounted) return;
+                            setState(() => _statusMessage = 'Pin updated');
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: BhojanColors.surface,
+                    borderRadius: BhojanDimens.roundedCard,
+                    border: Border.all(color: BhojanColors.outline),
+                  ),
+                  child: Text(
+                    hasCoords
+                        ? 'Verified coordinates: ${_lat!.toStringAsFixed(5)}, ${_lng!.toStringAsFixed(5)}'
+                        : 'No verified coordinates yet (delivery requires GPS or geocoded selection).',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: hasCoords
+                          ? BhojanColors.vegGreen
+                          : BhojanColors.terracotta,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _flatController,
+                  decoration: const InputDecoration(
+                    labelText: 'Flat / House / Building',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _landmarkController,
+                  decoration: const InputDecoration(
+                    labelText: 'Street / Landmark',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _areaController,
+                  decoration: const InputDecoration(
+                    labelText: 'Area / Locality / City',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: ['Home', 'Work', 'Other']
+                      .map((tag) => ChoiceChip(
+                            label: Text(tag),
+                            selected: _selectedTag == tag,
+                            onSelected: (_) =>
+                                setState(() => _selectedTag = tag),
+                          ))
+                      .toList(),
+                ),
+                const Spacer(),
+                BhojanButton(
+                  label: 'Confirm Location',
+                  onPressed: _saveAddress,
+                ),
+              ],
+            ],
           ),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
         ),
       ),
     );

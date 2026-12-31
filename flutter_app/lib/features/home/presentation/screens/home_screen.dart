@@ -27,7 +27,6 @@ import '../../data/services/home_hero_service.dart';
 import '../../domain/provider_filter.dart';
 import '../widgets/dynamic_home_hero_banner.dart';
 import '../widgets/home_provider_filter_chips.dart';
-import '../widgets/home_voice_hero_card.dart';
 import '../widgets/location_selector_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -44,6 +43,10 @@ class _HomeScreenState extends State<HomeScreen> {
   HomeHeroConfig _heroConfig = HomeHeroConfig.defaultFallback;
   List<Kitchen> _kitchens = [];
   bool _isLoading = true;
+  String? _kitchenError;
+  bool _isStaleKitchens = false;
+  int _loadGeneration = 0;
+  bool _userSelectedLocation = false;
   String _selectedCategory = 'Biryani';
   bool _isPureVegSelected = false;
   String? _activeQuickFilter;
@@ -103,11 +106,11 @@ class _HomeScreenState extends State<HomeScreen> {
             uid: user.uid,
             firestore: sl<FirebaseFirestore>(),
           );
-          if (mounted) {
+          if (mounted && !_userSelectedLocation) {
             final updated = sl<PreferencesService>().getActiveAddress();
             if (updated.isNotEmpty && updated != _currentAddress) {
               setState(() => _currentAddress = updated);
-              _loadKitchens();
+              _loadKitchens(forceRefresh: true);
             }
           }
         } catch (e) {
@@ -119,8 +122,12 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _loadKitchens() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadKitchens({bool forceRefresh = false}) async {
+    final int gen = ++_loadGeneration;
+    setState(() {
+      _isLoading = true;
+      _kitchenError = null;
+    });
 
     // Fetch live platform hero config in background
     _homeHeroService.fetchHeroConfig().then((cfg) {
@@ -132,13 +139,18 @@ class _HomeScreenState extends State<HomeScreen> {
       vegOnly: _isPureVegSelected ? true : null,
       userLat: coords?['lat'],
       userLng: coords?['lng'],
+      forceRefresh: forceRefresh,
     );
+    if (!mounted || gen != _loadGeneration) return;
     if (result.hasFailure) {
       debugPrint('[HomeScreen] Kitchen load failure: ${result.failure!.message}');
     }
-    if (!mounted) return;
     setState(() {
       _kitchens = result.kitchens;
+      _isStaleKitchens = result.isStale;
+      _kitchenError = result.hasFailure && result.kitchens.isEmpty
+          ? 'Could not load nearby kitchens right now.'
+          : null;
       _isLoading = false;
     });
 
@@ -148,18 +160,17 @@ class _HomeScreenState extends State<HomeScreen> {
         final topKitchen = eligibleKitchens.first;
         final dishesResult =
             await _kitchenRepository.getDishesForKitchen(topKitchen.id);
+        if (!mounted || gen != _loadGeneration) return;
         final filteredDishes = _isPureVegSelected
             ? dishesResult.dishes.where((d) => d.isStrictlyVeg).take(4).toList()
             : dishesResult.dishes.take(4).toList();
-        if (mounted) {
-          setState(() {
-            _fastDeliveryDishes = filteredDishes;
-          });
-        }
+        setState(() {
+          _fastDeliveryDishes = filteredDishes;
+        });
       } catch (e) {
         debugPrint('[HomeScreen] Fast delivery dishes load error: $e');
       }
-    } else if (mounted) {
+    } else if (mounted && gen == _loadGeneration) {
       setState(() => _fastDeliveryDishes = []);
     }
   }
@@ -170,7 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (val) {
       context.read<CartBloc>().add(const EnforcePureVegCartRequested());
     }
-    _loadKitchens();
+    _loadKitchens(forceRefresh: true);
   }
 
   List<Kitchen> get _filteredKitchens {
@@ -273,9 +284,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                         context,
                                         currentAddress: _currentAddress,
                                         onAddressSelected: (selected) {
+                                          if (!mounted) return;
+                                          _userSelectedLocation = true;
                                           setState(() => _currentAddress = selected);
-                                          sl<PreferencesService>().setActiveAddress(selected);
-                                          _loadKitchens();
+                                          _loadKitchens(forceRefresh: true);
                                         },
                                       );
                                     },
@@ -460,9 +472,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
               // Dynamic Super Admin Platform Home Hero Carousel
               DynamicHomeHeroBanner(config: _heroConfig),
-
-              // Sarvam AI Voice Hero Card (Interactive conversational ordering entry point)
-              const HomeVoiceHeroCard(),
 
               // Provider Filter Chips: All Food | Home Kitchens
               HomeProviderFilterChips(
@@ -763,6 +772,31 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: BhojanFoodLoader(
                       size: 48,
                       message: 'Simmering authentic home flavours...',
+                    ),
+                  ),
+                )
+              else if (_kitchenError != null && _filteredKitchens.isEmpty)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.cloud_off,
+                            size: 40, color: BhojanColors.onSurfaceVariant),
+                        const SizedBox(height: 8),
+                        Text(
+                          _kitchenError!,
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 8),
+                        ElevatedButton.icon(
+                          onPressed: () => _loadKitchens(forceRefresh: true),
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: const Text('Retry'),
+                        ),
+                      ],
                     ),
                   ),
                 )

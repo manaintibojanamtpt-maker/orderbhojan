@@ -1,5 +1,24 @@
 import '../entities/customer_order.dart';
 
+class DishFeedbackSubmission {
+  final String dishId;
+  final int rating;
+  final String? reviewText;
+
+  const DishFeedbackSubmission({
+    required this.dishId,
+    required this.rating,
+    this.reviewText,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'dishId': dishId,
+        'rating': rating,
+        if (reviewText != null && reviewText!.trim().isNotEmpty)
+          'reviewText': reviewText!.trim(),
+      };
+}
+
 abstract class OrdersRepository {
   Future<List<CustomerOrder>> getOrders();
   Future<CustomerOrder> placeOrder(CustomerOrder order);
@@ -11,6 +30,13 @@ abstract class OrdersRepository {
   /// the device's local order cache.
   Future<OrderPlaceResult> placeOrderWithResult(CustomerOrder order);
   Future<void> updateOrderRating(String orderId, int rating);
+  Future<void> submitDishFeedback(
+    String orderId, {
+    int? overallRating,
+    String? feedback,
+    List<DishFeedbackSubmission> dishRatings = const [],
+  }) async {}
+  Future<void> dismissFeedbackPrompt(String orderId) async {}
   Future<CustomerOrder?> getOrderById(String orderId);
   Stream<CustomerOrder?> watchOrder(String orderId);
   /// Submit a customer-side UPI payment claim for [orderId].

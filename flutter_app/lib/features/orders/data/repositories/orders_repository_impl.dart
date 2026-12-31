@@ -17,6 +17,8 @@ class OrdersRepositoryImpl implements OrdersRepository {
   static const String _keyOrdersGuest = 'ob_customer_orders_guest';
   static String _keyOrdersUser(String uid) => 'ob_customer_orders_user_$uid';
 
+  bool _legacyMigrationChecked = false;
+
   OrdersRepositoryImpl({
     FirebaseFirestore? firestore,
     required SharedPreferences prefs,
@@ -25,9 +27,7 @@ class OrdersRepositoryImpl implements OrdersRepository {
   })  : _firestore = firestore,
         _prefs = prefs,
         _dio = dio,
-        _auth = auth {
-    _migrateLegacyOrdersIfNeeded();
-  }
+        _auth = auth;
 
   User? get _currentUser {
     try {
@@ -53,6 +53,8 @@ class OrdersRepositoryImpl implements OrdersRepository {
   }
 
   void _migrateLegacyOrdersIfNeeded() {
+    if (_legacyMigrationChecked) return;
+    _legacyMigrationChecked = true;
     final raw = _prefs.getString(_keyOrdersLegacy);
     if (raw == null || raw.isEmpty) return;
 
@@ -154,38 +156,94 @@ class OrdersRepositoryImpl implements OrdersRepository {
     final List<CustomerOrder> localOrders = _loadLocalOrders(currentUid);
 
     final currentUser = _currentUser;
-    if (_firestore != null && currentUser != null && !currentUser.isAnonymous) {
-      try {
-        final snapshot = await _firestore
-            .collection('orders')
-            .where('customerId', isEqualTo: currentUser.uid)
-            .orderBy('createdAt', descending: true)
-            .limit(20)
-            .get();
-
-        if (snapshot.docs.isNotEmpty) {
-          final remoteOrders = snapshot.docs.map((doc) {
-            final data = doc.data();
-            data['id'] = doc.id;
-            return CustomerOrder.fromJson(data);
-          }).toList();
-
-          final Map<String, CustomerOrder> merged = {};
-          for (final order in remoteOrders) {
-            merged[order.id] = order;
-          }
-          for (final order in localOrders) {
-            if (order.customerId == currentUser.uid && !merged.containsKey(order.id)) {
-              merged[order.id] = order;
+    if (currentUser != null && !currentUser.isAnonymous) {
+      // 1. Prefer authoritative backend API (GET /api/marketplace/orders)
+      if (_dio != null) {
+        try {
+          final idToken = await currentUser.getIdToken();
+          if (idToken != null && idToken.isNotEmpty) {
+            final resp = await _dio.get(
+              '/api/marketplace/orders',
+              options: Options(
+                headers: {'Authorization': 'Bearer $idToken'},
+                receiveTimeout: const Duration(seconds: 10),
+              ),
+            );
+            if (resp.statusCode == 200 && resp.data is Map) {
+              final rawData = resp.data as Map;
+              final val = rawData['value'] is Map
+                  ? rawData['value'] as Map
+                  : (rawData['data'] is Map ? rawData['data'] as Map : rawData);
+              final list = val['orders'];
+              if (list is List) {
+                final remoteOrders = <CustomerOrder>[];
+                for (final item in list) {
+                  if (item is Map) {
+                    final itemMap = Map<String, dynamic>.from(item);
+                    final oid = (itemMap['orderId'] ?? itemMap['id'] ?? '').toString();
+                    if (oid.isEmpty) continue;
+                    final mapped = _mapTrackingResponseToOrder(itemMap, oid);
+                    if (mapped != null) {
+                      remoteOrders.add(mapped.copyWith(customerId: currentUser.uid));
+                    }
+                  }
+                }
+                final Map<String, CustomerOrder> merged = {};
+                for (final order in remoteOrders) {
+                  merged[order.id] = order;
+                }
+                for (final order in localOrders) {
+                  if (order.customerId == currentUser.uid && !merged.containsKey(order.id)) {
+                    merged[order.id] = order;
+                  }
+                }
+                final result = merged.values.toList();
+                result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+                await _saveLocalOrders(result, currentUid);
+                return result;
+              }
             }
           }
-          final result = merged.values.toList();
-          result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-          await _saveLocalOrders(result, currentUid);
-          return result;
+        } catch (e) {
+          debugPrint('[OrdersRepository] API getOrders note: $e');
         }
-      } catch (e) {
-        debugPrint('[OrdersRepository] Firestore scoped getOrders note: $e');
+      }
+
+      // 2. Fallback to Firestore scoped by `userId` (matches firestore.rules)
+      if (_firestore != null) {
+        try {
+          final snapshot = await _firestore
+              .collection('orders')
+              .where('userId', isEqualTo: currentUser.uid)
+              .orderBy('createdAt', descending: true)
+              .limit(20)
+              .get();
+
+          if (snapshot.docs.isNotEmpty) {
+            final remoteOrders = snapshot.docs.map((doc) {
+              final data = doc.data();
+              data['id'] = doc.id;
+              data['customerId'] ??= data['userId'] ?? currentUser.uid;
+              return CustomerOrder.fromJson(data);
+            }).toList();
+
+            final Map<String, CustomerOrder> merged = {};
+            for (final order in remoteOrders) {
+              merged[order.id] = order;
+            }
+            for (final order in localOrders) {
+              if (order.customerId == currentUser.uid && !merged.containsKey(order.id)) {
+                merged[order.id] = order;
+              }
+            }
+            final result = merged.values.toList();
+            result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+            await _saveLocalOrders(result, currentUid);
+            return result;
+          }
+        } catch (e) {
+          debugPrint('[OrdersRepository] Firestore scoped getOrders note: $e');
+        }
       }
     }
 
@@ -300,7 +358,103 @@ class OrdersRepositoryImpl implements OrdersRepository {
         await _dio.post(
           '/api/marketplace/orders/$orderId/feedback',
           data: {'rating': rating},
-          options: Options(receiveTimeout: const Duration(seconds: 4)),
+          options: _buildFeedbackRequestOptions(
+            idx != -1 ? list[idx] : null,
+          ),
+        );
+      } catch (_) {}
+    }
+  }
+
+  Options _buildFeedbackRequestOptions(CustomerOrder? existing) {
+    final headers = <String, dynamic>{};
+    final currentUser = _currentUser;
+    final isGuest = currentUser == null || currentUser.isAnonymous;
+    if (isGuest &&
+        existing?.guestTrackingToken != null &&
+        existing!.guestTrackingToken!.trim().isNotEmpty) {
+      headers['Authorization'] = 'Guest ${existing.guestTrackingToken!.trim()}';
+    }
+    return Options(
+      receiveTimeout: const Duration(seconds: 6),
+      headers: headers.isEmpty ? null : headers,
+    );
+  }
+
+  CustomerOrder? _findCachedOrder(String orderId) {
+    final currentUid = _resolveCurrentUid();
+    final local = _loadLocalOrders(currentUid);
+    final match = local.where((o) => o.id == orderId).firstOrNull;
+    if (match != null || currentUid == null) return match;
+    return _loadLocalOrders(null).where((o) => o.id == orderId).firstOrNull;
+  }
+
+  Future<void> _updateCachedFeedbackState(
+    String orderId, {
+    int? rating,
+    bool? feedbackSubmitted,
+    bool? feedbackDismissed,
+  }) async {
+    final currentUid = _resolveCurrentUid();
+    var list = _loadLocalOrders(currentUid);
+    var targetUid = currentUid;
+    var idx = list.indexWhere((o) => o.id == orderId);
+    if (idx == -1 && currentUid != null) {
+      final guestList = _loadLocalOrders(null);
+      final gIdx = guestList.indexWhere((o) => o.id == orderId);
+      if (gIdx != -1) {
+        list = guestList;
+        targetUid = null;
+        idx = gIdx;
+      }
+    }
+    if (idx != -1) {
+      list[idx] = list[idx].copyWith(
+        rating: rating,
+        feedbackSubmitted: feedbackSubmitted,
+        feedbackDismissed: feedbackDismissed,
+      );
+      await _saveLocalOrders(list, targetUid);
+    }
+  }
+
+  @override
+  Future<void> submitDishFeedback(
+    String orderId, {
+    int? overallRating,
+    String? feedback,
+    List<DishFeedbackSubmission> dishRatings = const [],
+  }) async {
+    final existing = _findCachedOrder(orderId);
+    if (_dio != null) {
+      await _dio.post(
+        '/api/marketplace/orders/$orderId/feedback',
+        data: {
+          if (overallRating != null) 'rating': overallRating,
+          if (feedback != null && feedback.trim().isNotEmpty)
+            'feedback': feedback.trim(),
+          if (dishRatings.isNotEmpty)
+            'dishRatings': dishRatings.map((d) => d.toJson()).toList(),
+        },
+        options: _buildFeedbackRequestOptions(existing),
+      );
+    }
+    await _updateCachedFeedbackState(
+      orderId,
+      rating: overallRating,
+      feedbackSubmitted: true,
+    );
+  }
+
+  @override
+  Future<void> dismissFeedbackPrompt(String orderId) async {
+    final existing = _findCachedOrder(orderId);
+    await _updateCachedFeedbackState(orderId, feedbackDismissed: true);
+    if (_dio != null) {
+      try {
+        await _dio.post(
+          '/api/marketplace/orders/$orderId/feedback/dismiss',
+          options: _buildFeedbackRequestOptions(existing),
         );
       } catch (_) {}
     }
@@ -452,22 +606,35 @@ class OrdersRepositoryImpl implements OrdersRepository {
       );
 
       final restaurant = data['restaurant'] as Map<String, dynamic>?;
-      final kName = restaurant?['displayName'] as String? ?? existing?.kitchenName ?? 'Unknown';
-      final kId = restaurant?['restaurantId'] as String? ?? existing?.kitchenId ?? '';
+      final kName = restaurant?['displayName'] as String? ??
+          data['displayName'] as String? ??
+          data['kitchenName'] as String? ??
+          existing?.kitchenName ??
+          'Kitchen';
+      final kId = restaurant?['restaurantId'] as String? ??
+          data['restaurantId'] as String? ??
+          data['tenantId'] as String? ??
+          existing?.kitchenId ??
+          '';
       final kAddr = restaurant?['address'] as String? ??
           (data['kitchenAddress'] as String?) ??
           existing?.kitchenAddress ??
           (kId.contains('pune')
               ? 'Near Kumar Galaxy, Bhusari Colony, Kothrud, Pune - 411038'
-              : 'Near RTC Bus Stand, Tirupati, Andhra Pradesh - 517501');
+              : '');
       final kPhone = restaurant?['phone'] as String? ??
           restaurant?['contactPhone'] as String? ??
           data['kitchenPhone'] as String? ??
           existing?.kitchenPhone;
 
-      final serverTotal = (data['totalAmount'] as num?)?.toInt() ??
+      final serverTotal = (data['grandTotal'] as num?)?.toInt() ??
+          (data['totalAmount'] as num?)?.toInt() ??
           (data['total'] as num?)?.toInt() ??
           ((data['pricing'] is Map ? (data['pricing'] as Map)['total'] as num? : null)?.toInt());
+
+      final parsedCreatedAt = data['createdAt'] != null
+          ? DateTime.tryParse(data['createdAt'].toString())
+          : null;
 
       final orderNumberStr = data['orderNumber']?.toString() ?? existing?.orderNumber;
 
@@ -479,6 +646,22 @@ class OrdersRepositoryImpl implements OrdersRepository {
       final parsedDelivery = deliveryMap != null
           ? DeliveryTrackingInfo.fromTrackingMap(deliveryMap)
           : null;
+
+      final feedbackMap = data['feedback'] is Map
+          ? Map<String, dynamic>.from(data['feedback'] as Map)
+          : null;
+      final feedbackEligible = (feedbackMap?['eligible'] as bool?) ??
+          existing?.feedbackEligible ??
+          false;
+      final feedbackSubmitted = (feedbackMap?['submitted'] as bool?) ??
+          existing?.feedbackSubmitted ??
+          false;
+      final feedbackDismissed = (feedbackMap?['dismissed'] as bool?) ??
+          existing?.feedbackDismissed ??
+          false;
+
+      final pm = (data['paymentMethod'] ?? '').toString().trim().toLowerCase();
+      final bool isCod = pm == 'cod' || data['isCOD'] == true;
 
       return CustomerOrder(
         id: orderId,
@@ -493,18 +676,26 @@ class OrdersRepositoryImpl implements OrdersRepository {
         statusStep: parsedStep,
         eta: parsedStatus == 'delivered'
             ? 'Delivered'
-            : (data['eta'] as String? ?? existing?.eta ?? 'Arriving in 20 mins'),
-        paymentMode: data['paymentStatus'] != null
-            ? (data['isCOD'] == true ? 'Cash on Delivery (COD)' : 'Direct UPI (${data['paymentStatus']})')
-            : existing?.paymentMode ?? 'Cash on Delivery (COD)',
+            : parsedStatus == 'cancelled'
+                ? 'Cancelled'
+                : (data['eta'] as String? ?? existing?.eta ?? 'Arriving in 20 mins'),
+        paymentMode: isCod
+            ? 'Cash on Delivery (COD)'
+            : (data['paymentStatus'] != null
+                ? 'Direct UPI (${data['paymentStatus']})'
+                : existing?.paymentMode ?? 'Cash on Delivery (COD)'),
         deliveryAddress: data['deliveryAddress'] as String? ?? existing?.deliveryAddress ?? 'Delivery Address',
-        createdAt: existing?.createdAt ?? DateTime.now(),
+        createdAt: parsedCreatedAt ?? existing?.createdAt ?? DateTime.now(),
+        rating: existing?.rating,
         customerId: existing?.customerId,
         customerName: existing?.customerName,
         customerPhone: existing?.customerPhone,
         guestTrackingToken: existing?.guestTrackingToken,
         paymentClaimStatus: existing?.paymentClaimStatus,
         delivery: parsedDelivery,
+        feedbackEligible: feedbackEligible,
+        feedbackSubmitted: feedbackSubmitted,
+        feedbackDismissed: feedbackDismissed,
       );
     } catch (_) {
       return null;

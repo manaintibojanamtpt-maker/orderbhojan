@@ -222,6 +222,9 @@ class CustomerOrder {
   // distinguish "pending" from "failed" instead of treating both as success.
   final PaymentClaimStatus? paymentClaimStatus;
   final DeliveryTrackingInfo? delivery;
+  final bool feedbackEligible;
+  final bool feedbackSubmitted;
+  final bool feedbackDismissed;
 
   const CustomerOrder({
     required this.id,
@@ -245,10 +248,25 @@ class CustomerOrder {
     this.guestTrackingToken,
     this.paymentClaimStatus,
     this.delivery,
+    this.feedbackEligible = false,
+    this.feedbackSubmitted = false,
+    this.feedbackDismissed = false,
   });
 
-  bool get isActive => status != 'delivered' && status != 'completed';
+  bool get isActive =>
+      status != 'delivered' &&
+      status != 'completed' &&
+      status != 'cancelled' &&
+      status != 'rejected' &&
+      status != 'expired' &&
+      status != 'failed_delivery';
   bool get isPendingPayment => status == 'pending_payment';
+  bool get shouldPromptForFeedback =>
+      (status == 'delivered' || status == 'completed') &&
+      !feedbackSubmitted &&
+      !feedbackDismissed &&
+      rating == null &&
+      (feedbackEligible || items.isNotEmpty);
 
   /// Display reference: e.g. #809677 or ORD-XXXXXX
   String get displayReference {
@@ -274,6 +292,9 @@ class CustomerOrder {
     String? guestTrackingToken,
     PaymentClaimStatus? paymentClaimStatus,
     DeliveryTrackingInfo? delivery,
+    bool? feedbackEligible,
+    bool? feedbackSubmitted,
+    bool? feedbackDismissed,
   }) {
     return CustomerOrder(
       id: id,
@@ -297,6 +318,9 @@ class CustomerOrder {
       guestTrackingToken: guestTrackingToken ?? this.guestTrackingToken,
       paymentClaimStatus: paymentClaimStatus ?? this.paymentClaimStatus,
       delivery: delivery ?? this.delivery,
+      feedbackEligible: feedbackEligible ?? this.feedbackEligible,
+      feedbackSubmitted: feedbackSubmitted ?? this.feedbackSubmitted,
+      feedbackDismissed: feedbackDismissed ?? this.feedbackDismissed,
     );
   }
 
@@ -340,6 +364,11 @@ class CustomerOrder {
       if (guestTrackingToken != null) 'guestTrackingToken': guestTrackingToken,
       if (paymentClaimStatus != null) 'paymentClaimStatus': paymentClaimStatus!.name,
       if (delivery != null) 'delivery': delivery!.toJson(),
+      'feedback': {
+        'eligible': feedbackEligible,
+        'submitted': feedbackSubmitted,
+        'dismissed': feedbackDismissed,
+      },
       'customer': {
         'id': customerId,
         'name': customerName ?? 'Customer',
@@ -405,6 +434,21 @@ class CustomerOrder {
           ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
           : DateTime.now(),
       rating: (json['rating'] as num?)?.toInt(),
+      feedbackEligible: (json['feedback'] is Map
+              ? (json['feedback'] as Map)['eligible'] as bool?
+              : null) ??
+          (json['feedbackEligible'] as bool?) ??
+          false,
+      feedbackSubmitted: (json['feedback'] is Map
+              ? (json['feedback'] as Map)['submitted'] as bool?
+              : null) ??
+          (json['feedbackSubmitted'] as bool?) ??
+          false,
+      feedbackDismissed: (json['feedback'] is Map
+              ? (json['feedback'] as Map)['dismissed'] as bool?
+              : null) ??
+          (json['feedbackDismissed'] as bool?) ??
+          false,
       customerId: json['customerId'] as String? ??
           (json['customer'] is Map ? (json['customer'] as Map)['id'] as String? : null),
       customerName: json['customerName'] as String? ??
